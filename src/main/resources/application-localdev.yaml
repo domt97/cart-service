@@ -1,0 +1,13 @@
+oms:
+  security:
+    # The local Keycloak of the development repo (port 8180, realm oms).
+    issuer-uri: http://localhost:8180/realms/oms
+    jwk-set-uri: http://localhost:8180/realms/oms/protocol/openid-connect/certs
+    # Swagger UI and /api-docs without a token, locally only.
+    public-docs: true
+
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
