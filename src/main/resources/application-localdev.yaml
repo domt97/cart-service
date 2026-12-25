@@ -11,3 +11,12 @@ springdoc:
     enabled: true
   swagger-ui:
     enabled: true
+
+app:
+  clients:
+    stores:
+      base-url: http://localhost:8048
+    service-token:
+      uri: http://localhost:8180/realms/oms/protocol/openid-connect/token
+      # docker/keycloak/secrets/keycloak.env.example of the development repo.
+      client-secret: ${CART_SERVICE_CLIENT_SECRET:local-cart-service-secret}
