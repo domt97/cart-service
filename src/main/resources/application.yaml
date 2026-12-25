@@ -1,0 +1,122 @@
+server:
+  port: 8108
+  shutdown: graceful
+  forward-headers-strategy: none
+
+spring:
+  application:
+    name: cart-service
+  # No `profiles.include: core`: oms-core's application-core.yaml turns the API docs on and sets AWS client values, and
+  # this service wants neither (ApplicationConfigTest).
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+  mvc:
+    # Never log request parameters or headers (tokens and what a customer buys pass through this service).
+    log-request-details: false
+    formcontent:
+      filter:
+        # Off: it reads a whole form body of a PUT, PATCH or DELETE into memory before the token is checked, on any path,
+        # and turns it into request parameters. This service takes only JSON.
+        enabled: false
+  jackson:
+    parser:
+      # A JSON parse error must not quote the whole body. Its message can still hold a value: never log it.
+      include-source-in-location: false
+
+  # Database `cart`, schema `cart`. Flyway creates the schema (flyway.schemas below).
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/cart?currentSchema=cart}
+    driver-class-name: org.postgresql.Driver
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:postgres}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      # A customer waits for this: answer 503 after 3 s instead of queueing. Below the gateway's 20 s.
+      connection-timeout: 3000
+      # The check of an idle connection before it is given out; the default, 5 s, would be longer than the wait above.
+      validation-timeout: 2000
+      max-lifetime: 1800000
+      data-source-properties:
+        # Without this, pgjdbc puts the server's DETAIL ("Failing row contains (...)") into the
+        # exception message. Every connection to this database must set it (see Flyway below).
+        logServerErrorDetail: false
+        # Seconds. Ends a read on a connection whose network is gone; the 5 s transaction timeout cannot. Flyway shares this
+        # DataSource: a migration statement that needs longer must raise it.
+        socketTimeout: 15
+
+  flyway:
+    enabled: true
+    validate-on-migrate: true
+    locations: classpath:db/migration
+    schemas: cart
+    default-schema: cart
+    # No flyway url/user/password: Flyway uses the application DataSource above, so it gets logServerErrorDetail=false.
+    # No baseline-on-migrate: a new, empty database.
+
+# API docs: only in localdev. The path is the one oms-core's OmsSecurity opens with public-docs.
+springdoc:
+  api-docs:
+    enabled: false
+    path: /api-docs
+  swagger-ui:
+    enabled: false
+
+oms:
+  # Access tokens (ADR 0008, oms-core OmsSecurity, SecurityConfig). /v1 and /internal ENFORCE: no path is open without a
+  # token. There is no /internal endpoint yet; one added later starts closed.
+  security:
+    # No defaults: a missing setting fails the startup (localdev sets the local Keycloak in application-localdev.yaml).
+    issuer-uri: ${OMS_SECURITY_ISSUER_URI}
+    jwk-set-uri: ${OMS_SECURITY_JWK_SET_URI}
+    v1-mode: ENFORCE
+    internal-mode: ENFORCE
+
+app:
+  logging:
+    http:
+      # oms-core's request log prints query and form parameters; AccessLogFilter writes one line without them.
+      enabled: false
+  swagger:
+    title: Cart Service API
+    version: v1
+    description: Cart service REST API
+
+management:
+  server:
+    # Actuator only on its own port, never on 8108: SecurityConfig permits health and metrics only for requests that
+    # arrived on this port (ManagementPortRequestMatcher). Not authenticated: keep 9108 off the public network.
+    port: ${MANAGEMENT_SERVER_PORT:9108}
+  endpoints:
+    web:
+      exposure:
+        # Exposing another endpoint also needs a SecurityConfig change (only health and metrics are permitted).
+        include: health,metrics
+
+logging:
+  pattern:
+    # MDC (requestId, userId ...) in front of every line; see oms-core MdcKeys.
+    correlation: "[%X] "
+  # Pinned at INFO whatever the root level (what a customer buys and the token never reach a log). Never lower one of them;
+  # ApplicationConfigTest checks each pin.
+  level:
+    root: INFO
+    # Message converters and handler methods: DEBUG logs the read and written bodies.
+    "[org.springframework.web.servlet.mvc.method.annotation]": INFO
+    # Exception resolver: DEBUG logs the resolved exception's message (a parse error can quote input).
+    "[org.springframework.web.servlet.mvc.method.annotation.ExceptionHandlerExceptionResolver]": INFO
+    # HTTP message converters: DEBUG/TRACE log the encoded and decoded values.
+    "[org.springframework.http]": INFO
+    "[org.springframework.web.HttpLogging]": INFO
+    # Handler method invocation: TRACE logs the argument values.
+    "[org.springframework.web.method.HandlerMethod]": INFO
+    # Request lines with their query string, at DEBUG and TRACE.
+    "[org.springframework.web.servlet.DispatcherServlet]": INFO
+    "[org.springframework.security.web]": INFO
+    # Statement parameters: TRACE logs every bound value.
+    "[org.springframework.jdbc]": INFO
+    "[org.postgresql]": INFO
+    # Tomcat: DEBUG logs the raw request, with the body and the Authorization header.
+    "[org.apache.tomcat]": INFO
+    "[org.apache.catalina]": INFO
+    "[org.apache.coyote]": INFO
