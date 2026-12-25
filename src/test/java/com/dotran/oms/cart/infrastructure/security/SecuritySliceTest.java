@@ -1,5 +1,6 @@
 package com.dotran.oms.cart.infrastructure.security;
 
+import com.dotran.oms.cart.support.TestMetrics;
 import com.dotran.oms.core.logging.MdcProperties;
 import com.dotran.oms.core.rest.logging.RequestLoggingProperties;
 import org.junit.jupiter.api.DisplayName;
@@ -27,7 +28,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "oms.security.issuer-uri=http://idp.invalid/realms/oms",
         "oms.security.jwk-set-uri=http://idp.invalid/realms/oms/certs"
 })
-@Import({SecurityConfig.class, SecuritySliceTest.Probe.class, MdcProperties.class, RequestLoggingProperties.class})
+@Import({SecurityConfig.class, SecuritySliceTest.Probe.class, TestMetrics.class, MdcProperties.class, RequestLoggingProperties.class})
 @DisplayName("Security chains")
 class SecuritySliceTest {
 

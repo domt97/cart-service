@@ -9,11 +9,16 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
 
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.util.UUID;
 
 /**
  * Base of the integration tests: the whole application on random ports against one Postgres 16 container for the run,
  * with Flyway V1..Vn in schema {@code cart}, which does not exist before the first start. Each call commits; the tables
- * are emptied before each test. {@link TokenIssuer} stands in for Keycloak.
+ * are emptied before each test. {@link TokenIssuer} stands in for Keycloak, {@link OtherServices} for the services it calls.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "management.server.port=0"
@@ -26,6 +31,7 @@ public abstract class PostgresIT {
             .withPassword("postgres");
 
     protected static final TokenIssuer ISSUER = new TokenIssuer();
+    protected static final OtherServices OTHERS = new OtherServices();
 
     static {
         POSTGRES.start(); // once per JVM; Testcontainers' Ryuk stops it
@@ -39,6 +45,9 @@ public abstract class PostgresIT {
         registry.add("spring.datasource.password", POSTGRES::getPassword);
         registry.add("oms.security.issuer-uri", ISSUER::issuer);
         registry.add("oms.security.jwk-set-uri", () -> ISSUER.issuer() + "/certs");
+        registry.add("app.clients.stores.base-url", OTHERS::url);
+        registry.add("app.clients.service-token.uri", () -> OTHERS.url() + "/token");
+        registry.add("app.clients.service-token.client-secret", () -> "ZQSECRET");
     }
 
     @Autowired
@@ -65,8 +74,52 @@ public abstract class PostgresIT {
         }
     }
 
+    /** A connection of its own, for the other side of a race; the caller commits and closes it. */
+    protected static Connection otherTransaction() {
+        try {
+            Connection other = DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+            other.setSchema("cart");
+            other.setAutoCommit(false);
+            return other;
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    protected static int update(Connection other, String sql, Object... args) throws SQLException {
+        try (PreparedStatement statement = other.prepareStatement(sql)) {
+            for (int i = 0; i < args.length; i++) {
+                statement.setObject(i + 1, args[i]);
+            }
+            return statement.executeUpdate();
+        }
+    }
+
+    /** Until this many statements of the service wait for a lock. */
+    protected void awaitWaiting(int statements) {
+        for (int i = 0; i < 200; i++) {
+            Integer waiting = jdbc.queryForObject("SELECT count(*) FROM pg_stat_activity WHERE datname = 'cart' "
+                    + "AND wait_event_type = 'Lock'", Integer.class);
+            if (waiting != null && waiting >= statements) {
+                return;
+            }
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        throw new AssertionError("nobody waits for a lock");
+    }
+
+    protected CartClient customer() {
+        UUID id = UUID.randomUUID();
+        return new CartClient(id, ISSUER.tokenFor(id.toString()), serverPort);
+    }
+
     @BeforeEach
-    void truncate() {
+    void reset() {
+        OTHERS.reset();
         jdbc.execute("TRUNCATE TABLE carts, cart_lines, cart_add_keys");
     }
 }

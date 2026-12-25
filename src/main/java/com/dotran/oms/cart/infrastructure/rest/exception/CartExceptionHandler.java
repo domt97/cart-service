@@ -1,9 +1,13 @@
 package com.dotran.oms.cart.infrastructure.rest.exception;
 
+import com.dotran.oms.cart.domain.exception.CartRefusedException;
+import com.dotran.oms.cart.domain.exception.Refusal;
+import com.dotran.oms.cart.infrastructure.metrics.CartMetrics;
+import com.dotran.oms.cart.infrastructure.persistence.DatabaseFailures;
 import com.dotran.oms.core.rest.ErrorResponse;
 import com.dotran.oms.core.rest.GlobalExceptionHandler;
-import com.dotran.oms.cart.infrastructure.persistence.DatabaseFailures;
 import jakarta.servlet.http.HttpServletRequest;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpHeaders;
@@ -27,15 +31,17 @@ import java.util.List;
  * body or a row. It replaces oms-core's own bean, which the component scan leaves out (CartServiceApplication).
  * The answers made here have a fixed text; a refusal (4xx) is one line without a stack trace: INFO, but WARN for a 403, a token
  * whose user is not a UUID (the identity provider is set up wrongly). oms-core's {@code NotFoundException},
- * {@code ValidationException} and {@code BusinessException} still answer and log their message: handle each new one here.
+ * {@code ValidationException} and {@code BusinessException} would answer and log their message: do not use them, a refusal is a {@code Refusal}.
  * Framework errors (404 for an unknown path, 405, 406 ...) have the status name as code.
  */
 @Slf4j
 @RestControllerAdvice
+@RequiredArgsConstructor
 public class CartExceptionHandler extends GlobalExceptionHandler {
 
     static final String VALIDATION_FAILED = "VALIDATION_FAILED";
-    static final String CART_BUSY = "CART_BUSY";
+
+    private final CartMetrics metrics;
 
     /** Busy or not reachable: 503. A write may have been saved; repeating the call is safe. Anything else is a fault: 500. */
     @ExceptionHandler({DataAccessException.class, TransactionException.class})
@@ -44,9 +50,57 @@ public class CartExceptionHandler extends GlobalExceptionHandler {
             return ResponseEntity.internalServerError().body(handleUnexpected(ex, request));
         }
         log.warn("Database busy", Redacted.of(ex));
-        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).header(HttpHeaders.RETRY_AFTER, "1")
-                .body(error(HttpStatus.SERVICE_UNAVAILABLE, CART_BUSY, "The service is busy, try again", null,
-                        request.getRequestURI()));
+        return refused(Refusal.CART_BUSY, request);
+    }
+
+    @ExceptionHandler(CartRefusedException.class)
+    public ResponseEntity<ErrorResponse> refused(CartRefusedException ex, HttpServletRequest request) {
+        log.info("Refused: {}", ex.getRefusal());
+        return refused(ex.getRefusal(), request);
+    }
+
+    @ExceptionHandler(InvalidRequestException.class)
+    public ResponseEntity<ErrorResponse> invalid(InvalidRequestException ex, HttpServletRequest request) {
+        log.info("Refused: {}", VALIDATION_FAILED);
+        return ResponseEntity.badRequest().body(error(HttpStatus.BAD_REQUEST, VALIDATION_FAILED, "Validation failed",
+                ex.getErrors(), request.getRequestURI()));
+    }
+
+    private ResponseEntity<ErrorResponse> refused(Refusal refusal, HttpServletRequest request) {
+        HttpStatus status = statusOf(refusal);
+        if (refusal == Refusal.CART_BUSY) {
+            metrics.busy();
+        } else if (status == HttpStatus.CONFLICT) {
+            metrics.conflict(refusal);
+        }
+        ResponseEntity.BodyBuilder answer = ResponseEntity.status(status);
+        if (status == HttpStatus.SERVICE_UNAVAILABLE) {
+            answer.header(HttpHeaders.RETRY_AFTER, "1");
+        }
+        return answer.body(error(status, refusal.name(), messageOf(refusal), null, request.getRequestURI()));
+    }
+
+    private static HttpStatus statusOf(Refusal refusal) {
+        return switch (refusal) {
+            case ITEM_NOT_FOUND, LINE_NOT_FOUND -> HttpStatus.NOT_FOUND;
+            case SIGNED_IN_USER_CHANGED, CART_FULL, CART_STORES_FULL, IDEMPOTENCY_KEY_REUSED, CART_CHANGED ->
+                    HttpStatus.CONFLICT;
+            case STORE_UNAVAILABLE, CART_BUSY -> HttpStatus.SERVICE_UNAVAILABLE;
+        };
+    }
+
+    private static String messageOf(Refusal refusal) {
+        return switch (refusal) {
+            case SIGNED_IN_USER_CHANGED -> "Another user is signed in, reload the page";
+            case ITEM_NOT_FOUND -> "The store does not sell this item";
+            case LINE_NOT_FOUND -> "The item is not in the cart";
+            case CART_FULL -> "The cart holds 100 different items already";
+            case CART_STORES_FULL -> "The cart holds items of 10 stores already";
+            case IDEMPOTENCY_KEY_REUSED -> "The Idempotency-Key was used for another add";
+            case CART_CHANGED -> "The cart has changed, reload the page";
+            case STORE_UNAVAILABLE -> "The item cannot be checked now, try again";
+            case CART_BUSY -> "The service is busy, try again";
+        };
     }
 
     @Override

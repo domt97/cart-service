@@ -93,6 +93,14 @@ class ApplicationConfigTest {
     }
 
     @Test
+    @DisplayName("the service token: a fetch is shorter than an add's time, then a pause; one client name")
+    void serviceToken() {
+        assertProperties(Map.of("app.clients.service-token.client-id", "cart-service",
+                "app.clients.service-token.call-timeout", "PT1S", "app.clients.service-token.retry-pause", "PT5S",
+                "app.clients.service-token.connect-timeout", "PT0.5S", "app.clients.stores.connect-timeout", "PT0.5S"));
+    }
+
+    @Test
     @DisplayName("every body-, value- or header-printing logger is pinned at INFO, also in localdev")
     void pins() {
         for (String profile : new String[]{"default", "localdev"}) {

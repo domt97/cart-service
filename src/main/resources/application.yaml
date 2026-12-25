@@ -77,6 +77,22 @@ app:
     http:
       # oms-core's request log prints query and form parameters; AccessLogFilter writes one line without them.
       enabled: false
+  clients:
+    stores:
+      base-url: ${STORES_SERVICE_URL}
+      connect-timeout: PT0.5S
+    # This service's own token (client credentials, audience oms-internal) for the /internal calls. No defaults here either:
+    # a missing setting fails the startup (localdev sets them in application-localdev.yaml).
+    service-token:
+      client-id: cart-service
+      client-secret: ${CART_SERVICE_CLIENT_SECRET}
+      # The identity provider's token endpoint, e.g. https://<host>/realms/oms/protocol/openid-connect/token.
+      uri: ${OMS_SERVICE_TOKEN_URI}
+      connect-timeout: PT0.5S
+      # Below the 1.5 s of an add, or a slow identity provider would never start the pause.
+      call-timeout: PT1S
+      # After a failed fetch no request asks again for this long: a customer waits for each try.
+      retry-pause: PT5S
   swagger:
     title: Cart Service API
     version: v1

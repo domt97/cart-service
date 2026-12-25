@@ -4,6 +4,7 @@ import com.dotran.oms.cart.infrastructure.config.JacksonConfig;
 import com.dotran.oms.cart.infrastructure.config.JsonOnlyConfig;
 import com.dotran.oms.cart.infrastructure.security.CurrentCustomer;
 import com.dotran.oms.cart.infrastructure.security.SecurityConfig;
+import com.dotran.oms.cart.support.TestMetrics;
 import com.dotran.oms.core.domain.id.CustomerId;
 import com.dotran.oms.core.logging.MdcProperties;
 import com.dotran.oms.core.rest.logging.RequestLoggingProperties;
@@ -45,7 +46,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "oms.security.jwk-set-uri=http://idp.invalid/realms/oms/certs"
 })
 @Import({SecurityConfig.class, CartExceptionHandler.class, JsonOnlyConfig.class, JacksonConfig.class,
-        ErrorAnswersSliceTest.Probe.class, MdcProperties.class, RequestLoggingProperties.class})
+        ErrorAnswersSliceTest.Probe.class, TestMetrics.class, MdcProperties.class, RequestLoggingProperties.class})
 @ExtendWith(OutputCaptureExtension.class)
 @DisplayName("Error answers")
 class ErrorAnswersSliceTest {

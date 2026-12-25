@@ -78,10 +78,10 @@ class ClosedServiceIT extends PostgresIT {
     }
 
     @Test
-    @DisplayName("a real token passes the security of /v1 (404: no endpoint yet); every other path stays closed")
+    @DisplayName("a real token opens /v1; every other path stays closed")
     void realToken() throws Exception {
         String bearer = "Bearer " + ISSUER.tokenFor(UUID.randomUUID().toString());
-        assertThat(status(serverPort, "GET", "/v1/cart/me", "Authorization", bearer)).isEqualTo(404);
+        assertThat(status(serverPort, "GET", "/v1/cart/me/summary", "Authorization", bearer)).isEqualTo(200);
         // only service tokens count outside /v1: a user token has the wrong audience
         assertThat(status(serverPort, "GET", "/nope", "Authorization", bearer)).isEqualTo(401);
         assertThat(status(serverPort, "GET", "/internal/v1/cart", "Authorization", bearer)).isEqualTo(401);
