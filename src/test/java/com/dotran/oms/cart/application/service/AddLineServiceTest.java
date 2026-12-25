@@ -2,8 +2,8 @@ package com.dotran.oms.cart.application.service;
 
 import com.dotran.oms.cart.application.client.StoreFactsClient;
 import com.dotran.oms.cart.application.command.AddLineCmd;
-import com.dotran.oms.cart.application.dto.StoreFacts;
-import com.dotran.oms.cart.application.dto.StoreFacts.SkuFacts;
+import com.dotran.oms.cart.domain.model.StoreFacts;
+import com.dotran.oms.cart.domain.model.StoreFacts.SkuFacts;
 import com.dotran.oms.cart.application.repository.AddKeyRepository;
 import com.dotran.oms.cart.application.repository.CartRepository;
 import com.dotran.oms.cart.domain.exception.CartRefusedException;

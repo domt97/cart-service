@@ -156,6 +156,52 @@ class CartRaceIT extends PostgresIT {
         assertThat(against(this::closeAll, () -> lan.remove(next)).counts()).isEqualTo("null/0/0");
     }
 
+    @Test
+    @DisplayName("the page against the job that closes the cart: the closed cart is told")
+    void pageAgainstClosing() throws Exception {
+        String cart = lan.add(tea, 5).get("cartId");
+        jdbc.update("UPDATE carts SET last_activity_at = now() - interval '2 hours'");
+        Answer page = against(this::closeAll, lan::page);
+        assertThat(page.counts()).isEqualTo("null/0/0");
+        assertThat(page.<String>get("closedCart.cartId")).isEqualTo(cart);
+    }
+
+    @Test
+    @DisplayName("the page of an overdue cart against an add on another device: the new cart")
+    void pageAgainstAdd() throws Exception {
+        lan.add(tea, 5);
+        jdbc.update("UPDATE carts SET last_activity_at = now() - interval '200 hours'");
+        UUID fresh = UUID.randomUUID();
+        Answer page = against(other -> {
+            closeAll(other);
+            update(other, "INSERT INTO carts (id, customer_id, status, version, last_activity_at, created_at) "
+                    + "VALUES (?, ?, 'ACTIVE', 1, now(), now())", fresh, lan.id);
+        }, lan::page);
+        assertThat(page.<String>get("cartId")).isEqualTo(fresh.toString());
+        assertThat(page.<Object>get("closedCart")).isNull();
+    }
+
+    @Test
+    @DisplayName("the page never mixes the version of one moment with the lines of another")
+    void pageWhileAdding() throws Exception {
+        lan.add(tea, 1);
+        Future<?> adds = threads.submit(() -> {
+            for (int n = 0; n < 60; n++) {
+                lan.add(OTHERS.sell(tea.and("S" + n), "1"), 1);
+            }
+        });
+        int pages = 0;
+        while (!adds.isDone()) {
+            Answer page = lan.page();
+            assertThat(page.<Integer>get("version")).as("each add is one line").isEqualTo(page.<Integer>get("lineCount"));
+            assertThat(page.<List<?>>get("stores[0].lines")).hasSize(page.<Integer>get("lineCount"));
+            pages++;
+        }
+        adds.get();
+        assertThat(pages).isGreaterThan(5);
+        assertThat(lan.page().counts()).isEqualTo("61/61/61");
+    }
+
     private void closeAll(Connection other) throws Exception {
         assertThat(update(other, "UPDATE carts SET status = 'ABANDONED', closed_at = now() WHERE status = 'ACTIVE'")).isEqualTo(1);
     }

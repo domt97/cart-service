@@ -16,6 +16,8 @@ app:
   clients:
     stores:
       base-url: http://localhost:8048
+    inventory:
+      base-url: http://localhost:8058
     service-token:
       uri: http://localhost:8180/realms/oms/protocol/openid-connect/token
       # docker/keycloak/secrets/keycloak.env.example of the development repo.

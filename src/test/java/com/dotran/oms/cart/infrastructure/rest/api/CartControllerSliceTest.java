@@ -5,17 +5,24 @@ import com.dotran.oms.cart.application.command.ClearCartCmd;
 import com.dotran.oms.cart.application.command.RemoveLineCmd;
 import com.dotran.oms.cart.application.command.SetQuantityCmd;
 import com.dotran.oms.cart.application.dto.CartSummary;
+import com.dotran.oms.cart.application.dto.CartView;
 import com.dotran.oms.cart.application.dto.ChangedLine;
+import com.dotran.oms.cart.application.dto.ClosedCart;
 import com.dotran.oms.cart.application.usecase.AddLineUseCase;
 import com.dotran.oms.cart.application.usecase.ClearCartUseCase;
 import com.dotran.oms.cart.application.usecase.GetCartSummaryUseCase;
+import com.dotran.oms.cart.application.usecase.GetCartUseCase;
 import com.dotran.oms.cart.application.usecase.RemoveLineUseCase;
 import com.dotran.oms.cart.application.usecase.SetQuantityUseCase;
 import com.dotran.oms.cart.domain.exception.CartRefusedException;
 import com.dotran.oms.cart.domain.exception.Refusal;
+import com.dotran.oms.cart.domain.model.CartFacts;
 import com.dotran.oms.cart.domain.model.CartLine;
+import com.dotran.oms.cart.domain.model.CartPage;
 import com.dotran.oms.cart.domain.model.Item;
 import com.dotran.oms.cart.domain.model.Quantity;
+import com.dotran.oms.cart.domain.model.StockFacts;
+import com.dotran.oms.cart.domain.model.StoreFacts;
 import com.dotran.oms.cart.infrastructure.config.JacksonConfig;
 import com.dotran.oms.cart.infrastructure.config.JsonOnlyConfig;
 import com.dotran.oms.cart.infrastructure.security.SecurityConfig;
@@ -40,7 +47,10 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
+import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static com.dotran.oms.cart.support.TestItems.item;
@@ -89,6 +99,8 @@ class CartControllerSliceTest {
     @Autowired
     private MeterRegistry registry;
     @MockBean
+    private GetCartUseCase getCart;
+    @MockBean
     private GetCartSummaryUseCase getSummary;
     @MockBean
     private AddLineUseCase addLine;
@@ -124,6 +136,39 @@ class CartControllerSliceTest {
         mvc.perform(request).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
                 .andExpect(jsonPath("$.errors", hasSize(errors)));
         verifyNoInteractions(addLine, setQuantity, removeLine, clearCart);
+    }
+
+    @Test
+    @DisplayName("the page: every field of the contract, amounts as plain numbers, flags as codes")
+    void page() throws Exception {
+        CartLine line = new CartLine(LINE.id(), TEA, new Quantity(2), priced("120000.50"));
+        CartFacts facts = new CartFacts(Map.of(TEA.storeId(), new StoreFacts(true, "Shop now", "ACTIVE", "VND", false, List.of(),
+                Map.of("TEA", new StoreFacts.SkuFacts(true, TEA.productId().getValue(), "Tea", null, null, new BigDecimal("1E+5"),
+                        "VND", "ACTIVE", "ACTIVE")))),
+                Map.of(TEA.storeId(), Map.of("TEA", new StockFacts(true, TEA.productId().getValue(), true, 1))));
+        when(getCart.get(LAN)).thenReturn(new CartView(SUMMARY, CartPage.of(List.of(line), facts), null));
+        String body = mvc.perform(get(ME).with(token(LAN_ID))).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(content().json(("{" + SHORT_FORM + """
+                        ,"total":200000,"currency":"VND","checkoutBlocked":true,"closedCart":null,"stores":[{"merchantId":"%s",
+                        "storeId":"%s","storeName":"Shop now","flags":["STORE_CLOSED"],"blocked":true,"currency":"VND",
+                        "subtotal":200000,"lines":[{"lineId":"%s","productId":"%s","sku":"TEA","productName":"Tea","skuName":null,
+                        "thumbnailUrl":null,"quantity":2,"price":100000,"currency":"VND","lineTotal":200000,
+                        "priceWhenAdded":120000.5,"availableQuantity":1,"flags":["INSUFFICIENT_STOCK","PRICE_CHANGED"],
+                        "blocked":true}]}]}""").formatted(TEA.merchantId().getValue(), TEA.storeId().getValue(), LINE.id(),
+                        TEA.productId().getValue()), true)).andReturn().getResponse().getContentAsString();
+        assertThat(body).contains("\"price\":100000,").contains("\"total\":200000,");
+    }
+
+    @Test
+    @DisplayName("no cart, closed after 7 days")
+    void closedCart() throws Exception {
+        when(getCart.get(LAN)).thenReturn(new CartView(CartSummary.none(LAN), CartPage.of(List.of(), CartFacts.UNKNOWN),
+                new ClosedCart(CART, Instant.parse("2026-12-25T09:00:00Z"), 3)));
+        mvc.perform(get(ME).with(token(LAN_ID))).andExpect(status().isOk()).andExpect(content().json("""
+                {"customerId":"%s","cartId":null,"version":null,"itemCount":0,"lineCount":0,"stores":[],"total":null,"currency":null,
+                 "checkoutBlocked":false,"closedCart":{"cartId":"%s","closedAt":"2026-12-25T09:00:00Z","itemCount":3}}
+                """.formatted(LAN_ID, CART.getValue()), true));
     }
 
     @Test

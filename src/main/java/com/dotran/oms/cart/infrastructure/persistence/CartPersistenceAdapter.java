@@ -1,6 +1,8 @@
 package com.dotran.oms.cart.infrastructure.persistence;
 
+import com.dotran.oms.cart.application.dto.ActiveCart;
 import com.dotran.oms.cart.application.dto.CartSummary;
+import com.dotran.oms.cart.application.dto.ClosedCart;
 import com.dotran.oms.cart.application.repository.CartRepository;
 import com.dotran.oms.cart.domain.model.Cart;
 import com.dotran.oms.cart.domain.model.CartChange;
@@ -21,6 +23,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -35,7 +38,9 @@ import java.util.UUID;
 public class CartPersistenceAdapter implements CartRepository {
 
     private static final String LIFETIME = "interval '168 hours'";
-    private static final String LIVE = "c.customer_id = ? AND c.status = 'ACTIVE' AND c.last_activity_at > now() - " + LIFETIME;
+    static final String KEPT_AFTER_CLOSING = "interval '720 hours'";
+    static final String OVERDUE = "(c.last_activity_at <= now() - " + LIFETIME + ")";
+    static final String CLOSED = "status = 'ABANDONED', closed_at = c.last_activity_at + " + LIFETIME;
     private static final String LINE_COLUMNS = "l.id AS line_id, l.merchant_id, l.store_id, l.product_id, l.sku, l.quantity, "
             + "l.store_name, l.product_name, l.sku_name, l.thumbnail_url, l.price, l.currency";
     private static final String LINE_ORDER = " ORDER BY l.added_at, l.id";
@@ -49,7 +54,8 @@ public class CartPersistenceAdapter implements CartRepository {
     @Override
     public CartSummary summary(CustomerId customerId) {
         return jdbc.query("SELECT c.id, c.version, COALESCE(SUM(l.quantity), 0) AS items, COUNT(l.id) AS lines "
-                        + "FROM carts c LEFT JOIN cart_lines l ON l.cart_id = c.id WHERE " + LIVE + " GROUP BY c.id",
+                        + "FROM carts c LEFT JOIN cart_lines l ON l.cart_id = c.id WHERE c.customer_id = ? "
+                        + "AND c.status = 'ACTIVE' AND NOT " + OVERDUE + " GROUP BY c.id",
                 (row, n) -> new CartSummary(customerId, CartId.of(uuid(row, "id")), row.getLong("version"), row.getInt("items"),
                         row.getInt("lines")), customerId.getValue())
                 .stream().findFirst().orElseGet(() -> CartSummary.none(customerId));
@@ -57,32 +63,62 @@ public class CartPersistenceAdapter implements CartRepository {
 
     @Override
     public Optional<Cart> findLive(CustomerId customerId) {
-        return jdbc.query("SELECT c.id, c.version, " + LINE_COLUMNS + " FROM carts c LEFT JOIN cart_lines l ON l.cart_id = c.id "
-                + "WHERE " + LIVE + LINE_ORDER, rows -> {
-                    CartId id = null;
-                    long version = 0;
+        return findActive(customerId).filter(active -> !active.overdue()).map(ActiveCart::cart);
+    }
+
+    @Override
+    public Optional<ActiveCart> findActive(CustomerId customerId) {
+        return jdbc.query("SELECT c.id, c.version, " + OVERDUE + " AS overdue, "
+                + "c.last_activity_at <= now() - interval '1 hour' AS stale, " + LINE_COLUMNS
+                + " FROM carts c LEFT JOIN cart_lines l ON l.cart_id = c.id WHERE c.customer_id = ? AND c.status = 'ACTIVE'"
+                + LINE_ORDER, rows -> {
+                    Head head = null;
+                    boolean stale = false;
                     List<CartLine> lines = new ArrayList<>();
                     while (rows.next()) {
-                        id = CartId.of(uuid(rows, "id"));
-                        version = rows.getLong("version");
+                        head = head(rows);
+                        stale = rows.getBoolean("stale");
                         if (uuid(rows, "line_id") != null) {
                             lines.add(line(rows));
                         }
                     }
-                    return Optional.ofNullable(id == null ? null : new Cart(id, customerId, version, lines));
+                    return head == null ? Optional.empty() : Optional.of(new ActiveCart(
+                            new Cart(head.id(), customerId, head.version(), lines), head.overdue(), stale));
                 }, customerId.getValue());
     }
 
     @Override
+    public boolean closeIfOverdue(CartId cartId) {
+        boolean closed = jdbc.update("UPDATE carts c SET " + CLOSED + " WHERE c.id = ? AND c.status = 'ACTIVE' AND " + OVERDUE,
+                cartId.getValue()) == 1;
+        if (closed) {
+            metrics.closed(CartMetrics.ClosedBy.CALL, 1);
+        }
+        return closed;
+    }
+
+    @Override
+    public boolean noteActivity(CartId cartId) {
+        return jdbc.update("UPDATE carts c SET last_activity_at = GREATEST(last_activity_at, now()) "
+                + "WHERE c.id = ? AND c.status = 'ACTIVE' AND NOT " + OVERDUE, cartId.getValue()) == 1;
+    }
+
+    @Override
+    public Optional<ClosedCart> newestClosed(CustomerId customerId) {
+        return jdbc.query("SELECT c.id, c.closed_at, (SELECT COALESCE(SUM(l.quantity), 0) FROM cart_lines l WHERE l.cart_id = c.id) "
+                        + "AS items FROM (SELECT id, closed_at FROM carts WHERE customer_id = ? AND status = 'ABANDONED' "
+                        + "ORDER BY closed_at DESC LIMIT 1) c WHERE c.closed_at > now() - " + KEPT_AFTER_CLOSING,
+                (row, n) -> new ClosedCart(CartId.of(uuid(row, "id")), row.getObject("closed_at", OffsetDateTime.class).toInstant(),
+                        row.getInt("items")), customerId.getValue()).stream().filter(cart -> cart.itemCount() > 0).findFirst();
+    }
+
+    @Override
     public Optional<Cart> lockLive(CustomerId customerId) {
-        Optional<Head> locked = jdbc.query("SELECT id, version, last_activity_at <= now() - " + LIFETIME + " AS overdue "
-                        + "FROM carts WHERE customer_id = ? AND status = 'ACTIVE' FOR UPDATE",
-                (row, n) -> new Head(CartId.of(uuid(row, "id")), row.getLong("version"), row.getBoolean("overdue")),
+        Optional<Head> locked = jdbc.query("SELECT c.id, c.version, " + OVERDUE + " AS overdue "
+                        + "FROM carts c WHERE c.customer_id = ? AND c.status = 'ACTIVE' FOR UPDATE", (row, n) -> head(row),
                 customerId.getValue()).stream().findFirst();
         if (locked.isPresent() && locked.get().overdue()) {
-            jdbc.update("UPDATE carts SET status = 'ABANDONED', closed_at = last_activity_at + " + LIFETIME + " WHERE id = ?",
-                    locked.get().id().getValue());
-            metrics.closed(CartMetrics.ClosedBy.CALL);
+            closeIfOverdue(locked.get().id());
             return Optional.empty();
         }
         // A statement of its own, after the lock: it sees every line committed before.
@@ -142,6 +178,10 @@ public class CartPersistenceAdapter implements CartRepository {
                 line.item().merchantId().getValue(), line.item().productId().getValue(), line.quantity().value(),
                 shown.storeName(), shown.productName(), shown.skuName(), shown.thumbnailUrl(), shown.price(), shown.currency(),
                 line.id(), cartId);
+    }
+
+    private static Head head(ResultSet row) throws SQLException {
+        return new Head(CartId.of(uuid(row, "id")), row.getLong("version"), row.getBoolean("overdue"));
     }
 
     private static CartLine line(ResultSet row) throws SQLException {

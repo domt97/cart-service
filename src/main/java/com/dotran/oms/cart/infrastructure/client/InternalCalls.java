@@ -27,11 +27,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /**
- * POST calls to the {@code /internal} paths of one other service, with this service's own token. A call never throws, is
- * never repeated, and lasts no longer than the caller's time as a whole: the JDK client is used because a cancelled call
- * ends also in the middle of a body (RestClient bounds only each read). At most {@link #MAX_CALLS} at once and no waiting
- * for more, so a service that hangs cannot take all request threads. Logs the reason and the status only, never a body, a
- * header or a message.
+ * POST calls to the {@code /internal} paths of one other service, with this service's own token. A call that fails
+ * never throws, is never repeated, and lasts no longer than it was given as a whole: the JDK client is used because a cancelled call ends also
+ * in the middle of a body (RestClient bounds only each read). At most {@link #MAX_CALLS} at once and no waiting for more, so
+ * a service that hangs cannot take all request threads. Logs the reason and the status only, never a body, a header or a
+ * message.
  */
 @Slf4j
 class InternalCalls {
@@ -59,27 +59,33 @@ class InternalCalls {
                 .connectTimeout(connectTimeout).build();
     }
 
-    /** The answer, or empty when there is no usable one. @param timeLeft for the token and the call together */
-    <T> Optional<T> post(String path, Object body, Class<T> type, Duration timeLeft) {
-        long deadline = System.nanoTime() + timeLeft.toNanos();
-        Optional<String> token = serviceToken.token(timeLeft);
-        if (token.isEmpty()) {
-            return unknown(Unknown.NO_TOKEN, null);
-        }
-        Duration left = Duration.ofNanos(deadline - System.nanoTime());
-        if (left.toMillis() < 1) {
-            return unknown(Unknown.NO_ANSWER_IN_TIME, null);
+    /**
+     * Sends the call and does not wait. Close it in every case: that ends a call that is still running, and so gives its place back.
+     *
+     * @param timeLeft for this call; the answer is waited for until then, whenever {@link Call#answer} is asked
+     */
+    <T> Call<T> start(String path, Object body, Class<T> type, String token, Duration timeLeft) {
+        if (timeLeft.toMillis() < 1) {
+            return notSent(Unknown.NO_ANSWER_IN_TIME);
         }
         if (!permits.tryAcquire()) {
-            return unknown(Unknown.TOO_MANY_CALLS, null);
+            return notSent(Unknown.TOO_MANY_CALLS);
         }
+        CompletableFuture<HttpResponse<byte[]>> exchange;
         try {
-            return send(path, JSON.writeValueAsBytes(body), type, token.get(), left);
-        } catch (IOException e) {
-            throw new IllegalStateException("A request that cannot be written"); // a fault here; no message, it may quote
-        } finally {
+            exchange = http.sendAsync(request(path, body, token, timeLeft), HttpResponse.BodyHandlers.ofByteArray());
+        } catch (RuntimeException e) {
             permits.release();
+            throw new IllegalStateException("A call that cannot be sent"); // a fault here; no cause, it may quote the token
         }
+        // As soon as this call ends, not when its caller is done: that one may still wait for another service.
+        exchange.whenComplete((answer, failure) -> permits.release());
+        return new Call<>(exchange, type, token, System.nanoTime() + timeLeft.toNanos());
+    }
+
+    /** For a caller that has no service token: counts it. */
+    <T> Call<T> withoutToken() {
+        return notSent(Unknown.NO_TOKEN);
     }
 
     /** The answer could be read but lacks something that was asked. */
@@ -87,38 +93,77 @@ class InternalCalls {
         unknown(Unknown.INCOMPLETE_ANSWER, 200);
     }
 
-    private <T> Optional<T> send(String path, byte[] body, Class<T> type, String token, Duration left) {
-        HttpRequest.Builder request = HttpRequest.newBuilder(baseUrl.resolve(path)).timeout(left)
+    private <T> Call<T> notSent(Unknown reason) {
+        unknown(reason, null);
+        return new Call<>(null, null, null, 0);
+    }
+
+    private HttpRequest request(String path, Object body, String token, Duration timeLeft) {
+        byte[] json;
+        try {
+            json = JSON.writeValueAsBytes(body);
+        } catch (IOException e) {
+            throw new IllegalStateException("A request that cannot be written"); // a fault here; no cause, it may quote
+        }
+        HttpRequest.Builder request = HttpRequest.newBuilder(baseUrl.resolve(path)).timeout(timeLeft)
                 .header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
-                .header("Accept", "application/json").POST(HttpRequest.BodyPublishers.ofByteArray(body));
+                .header("Accept", "application/json").POST(HttpRequest.BodyPublishers.ofByteArray(json));
         String requestId = MDC.get(MdcKeys.REQUEST_ID);
         if (LogSanitizer.isValidRequestId(requestId)) {
             request.header(RequestIdFilter.HEADER, requestId);
         }
-        // Cancel this very future on a timeout: cancelling one derived from it would not stop the exchange.
-        CompletableFuture<HttpResponse<byte[]>> call = http.sendAsync(request.build(), HttpResponse.BodyHandlers.ofByteArray());
-        try {
-            HttpResponse<byte[]> answer = call.get(left.toMillis(), TimeUnit.MILLISECONDS);
-            return switch (answer.statusCode()) {
-                case 200 -> read(answer.body(), type);
-                case 401 -> {
-                    serviceToken.refused(token);
-                    yield unknown(Unknown.REFUSED, 401);
-                }
-                case 403 -> unknown(Unknown.REFUSED, 403);
-                default -> unknown(Unknown.FAILED, answer.statusCode());
-            };
-        } catch (TimeoutException e) {
-            call.cancel(true);
-            return unknown(Unknown.NO_ANSWER_IN_TIME, null);
-        } catch (InterruptedException e) {
-            call.cancel(true);
-            Thread.currentThread().interrupt();
-            return unknown(Unknown.INTERRUPTED, null);
-        } catch (ExecutionException e) {
-            boolean late = e.getCause() instanceof HttpTimeoutException
-                    && !(e.getCause() instanceof HttpConnectTimeoutException);
-            return unknown(late ? Unknown.NO_ANSWER_IN_TIME : Unknown.NOT_REACHABLE, null);
+        return request.build();
+    }
+
+    /** A call that was sent, or could not be. For one thread. */
+    final class Call<T> implements AutoCloseable {
+
+        /** The future {@code sendAsync} returned: cancelling one derived from it would not stop the exchange. Null: not sent. */
+        private final CompletableFuture<HttpResponse<byte[]>> exchange;
+        private final Class<T> type;
+        private final String token;
+        private final long deadline;
+
+        private Call(CompletableFuture<HttpResponse<byte[]>> exchange, Class<T> type, String token, long deadline) {
+            this.exchange = exchange;
+            this.type = type;
+            this.token = token;
+            this.deadline = deadline;
+        }
+
+        /** Waits for the answer; empty when there is no usable one. Ask once. */
+        Optional<T> answer() {
+            if (exchange == null) {
+                return Optional.empty();
+            }
+            try {
+                HttpResponse<byte[]> answer = exchange.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+                return switch (answer.statusCode()) {
+                    case 200 -> read(answer.body(), type);
+                    case 401 -> {
+                        serviceToken.refused(token);
+                        yield unknown(Unknown.REFUSED, 401);
+                    }
+                    case 403 -> unknown(Unknown.REFUSED, 403);
+                    default -> unknown(Unknown.FAILED, answer.statusCode());
+                };
+            } catch (TimeoutException e) {
+                return unknown(Unknown.NO_ANSWER_IN_TIME, null);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return unknown(Unknown.INTERRUPTED, null);
+            } catch (ExecutionException e) {
+                boolean late = e.getCause() instanceof HttpTimeoutException
+                        && !(e.getCause() instanceof HttpConnectTimeoutException);
+                return unknown(late ? Unknown.NO_ANSWER_IN_TIME : Unknown.NOT_REACHABLE, null);
+            }
+        }
+
+        @Override
+        public void close() {
+            if (exchange != null) {
+                exchange.cancel(true);
+            }
         }
     }
 

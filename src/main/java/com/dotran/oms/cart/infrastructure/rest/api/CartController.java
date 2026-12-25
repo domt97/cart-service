@@ -3,15 +3,18 @@ package com.dotran.oms.cart.infrastructure.rest.api;
 import com.dotran.oms.cart.application.usecase.AddLineUseCase;
 import com.dotran.oms.cart.application.usecase.ClearCartUseCase;
 import com.dotran.oms.cart.application.usecase.GetCartSummaryUseCase;
+import com.dotran.oms.cart.application.usecase.GetCartUseCase;
 import com.dotran.oms.cart.application.usecase.RemoveLineUseCase;
 import com.dotran.oms.cart.application.usecase.SetQuantityUseCase;
 import com.dotran.oms.cart.domain.exception.CartRefusedException;
 import com.dotran.oms.cart.infrastructure.metrics.CartMetrics;
 import com.dotran.oms.cart.infrastructure.rest.dto.AddLineRequest;
+import com.dotran.oms.cart.infrastructure.rest.dto.CartResponse;
 import com.dotran.oms.cart.infrastructure.rest.dto.CartSummaryResponse;
 import com.dotran.oms.cart.infrastructure.rest.dto.ChangedLineResponse;
 import com.dotran.oms.cart.infrastructure.rest.dto.ClearCartRequest;
 import com.dotran.oms.cart.infrastructure.rest.dto.SetQuantityRequest;
+import com.dotran.oms.cart.infrastructure.rest.mapper.CartPageMapper;
 import com.dotran.oms.cart.infrastructure.rest.mapper.CartRestMapper;
 import com.dotran.oms.cart.infrastructure.security.CurrentCustomer;
 import com.dotran.oms.cart.infrastructure.security.SecurityConfig;
@@ -46,12 +49,20 @@ public class CartController {
     /** One per press of "Add". */
     static final String IDEMPOTENCY_KEY = "Idempotency-Key";
 
+    private final GetCartUseCase getCart;
     private final GetCartSummaryUseCase getSummary;
     private final AddLineUseCase addLine;
     private final SetQuantityUseCase setQuantity;
     private final RemoveLineUseCase removeLine;
     private final ClearCartUseCase clearCart;
     private final CartMetrics metrics;
+
+    @GetMapping
+    @Operation(summary = "My cart, with current prices and what is wrong with it", description = "Without a cart it has no "
+            + "stores; closedCart says when one was closed after 7 days. Flags never seen before: go by blocked")
+    public CartResponse get(@CurrentCustomer CustomerId customerId) {
+        return CartPageMapper.toResponse(getCart.get(customerId));
+    }
 
     @GetMapping("/summary")
     @Operation(summary = "How much is in my cart", description = "Without a cart the counts are 0")

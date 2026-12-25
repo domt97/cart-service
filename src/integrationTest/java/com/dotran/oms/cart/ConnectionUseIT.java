@@ -11,9 +11,11 @@ import org.springframework.test.context.TestPropertySource;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -28,22 +30,24 @@ class ConnectionUseIT extends PostgresIT {
     private DataSource dataSource;
 
     @Test
-    @DisplayName("an add holds none while stores-service is asked")
+    @DisplayName("an add and the page hold none while the other services are asked")
     void noneWhileAsking() throws Exception {
         CartClient lan = customer();
         TestItem tea = OTHERS.sell(TestItem.of("TEA"), "1");
-        CountDownLatch asked = new CountDownLatch(1);
-        CountDownLatch goOn = new CountDownLatch(1);
-        OTHERS.beforeStoresAnswer(() -> {
-            asked.countDown();
-            await(goOn);
-        });
-        try (Connection taken = dataSource.getConnection()) {
-            CompletableFuture<Answer> add = CompletableFuture.supplyAsync(() -> lan.add(tea, 1));
-            assertThat(asked.await(5, TimeUnit.SECONDS)).isTrue();
-            assertThat(lan.summary().status()).as("another request gets the last connection").isEqualTo(200);
-            goOn.countDown();
-            assertThat(add.get(5, TimeUnit.SECONDS).status()).isEqualTo(200);
+        for (Supplier<Answer> call : List.<Supplier<Answer>>of(() -> lan.add(tea, 1), lan::page)) {
+            CountDownLatch asked = new CountDownLatch(1);
+            CountDownLatch goOn = new CountDownLatch(1);
+            OTHERS.beforeStoresAnswer(() -> {
+                asked.countDown();
+                await(goOn);
+            });
+            try (Connection taken = dataSource.getConnection()) {
+                CompletableFuture<Answer> answer = CompletableFuture.supplyAsync(call);
+                assertThat(asked.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(lan.summary().status()).as("another request gets the last connection").isEqualTo(200);
+                goOn.countDown();
+                assertThat(answer.get(5, TimeUnit.SECONDS).status()).isEqualTo(200);
+            }
         }
     }
 
@@ -54,7 +58,7 @@ class ConnectionUseIT extends PostgresIT {
         TestItem tea = OTHERS.sell(TestItem.of("TEA"), "1");
         String line = lan.add(tea, 1).get("line.lineId");
         whileFrozen(() -> {
-            for (Answer answer : new Answer[]{lan.summary(), lan.set(line, 2)}) {
+            for (Answer answer : new Answer[]{lan.page(), lan.summary(), lan.set(line, 2)}) {
                 assertThat(answer.status()).as(answer.body()).isEqualTo(503);
                 assertThat(answer.code()).isEqualTo("CART_BUSY");
             }

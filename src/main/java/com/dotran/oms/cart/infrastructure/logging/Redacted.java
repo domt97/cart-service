@@ -1,4 +1,4 @@
-package com.dotran.oms.cart.infrastructure.rest.exception;
+package com.dotran.oms.cart.infrastructure.logging;
 
 import java.sql.SQLException;
 
@@ -6,7 +6,7 @@ import java.sql.SQLException;
  * A copy of a throwable chain for the log: class names, SQL states and stack frames, no message (one can quote a
  * body or a row) and nothing suppressed.
  */
-final class Redacted extends RuntimeException {
+public final class Redacted extends RuntimeException {
 
     private static final int MAX_CAUSES = 8;
 
@@ -15,7 +15,7 @@ final class Redacted extends RuntimeException {
         super(text, cause, false, true);
     }
 
-    static Redacted of(Throwable failure) {
+    public static Redacted of(Throwable failure) {
         return copy(failure, 0);
     }
 

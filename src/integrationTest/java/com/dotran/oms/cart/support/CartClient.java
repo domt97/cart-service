@@ -25,6 +25,10 @@ public final class CartClient {
         this.url = "http://localhost:" + port + "/v1/cart/me";
     }
 
+    public Answer page() {
+        return send(request("").GET());
+    }
+
     public Answer summary() {
         return send(request("/summary").GET());
     }
