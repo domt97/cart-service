@@ -21,7 +21,9 @@ import java.util.UUID;
  * are emptied before each test. {@link TokenIssuer} stands in for Keycloak, {@link OtherServices} for the services it calls.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "management.server.port=0"
+        "management.server.port=0",
+        // The tests call the jobs themselves.
+        "app.housekeeping.enabled=false", "app.housekeeping.gauge-interval=PT1H"
 })
 public abstract class PostgresIT {
 
@@ -46,6 +48,7 @@ public abstract class PostgresIT {
         registry.add("oms.security.issuer-uri", ISSUER::issuer);
         registry.add("oms.security.jwk-set-uri", () -> ISSUER.issuer() + "/certs");
         registry.add("app.clients.stores.base-url", OTHERS::url);
+        registry.add("app.clients.inventory.base-url", OTHERS::url);
         registry.add("app.clients.service-token.uri", () -> OTHERS.url() + "/token");
         registry.add("app.clients.service-token.client-secret", () -> "ZQSECRET");
     }

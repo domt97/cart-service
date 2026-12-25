@@ -29,10 +29,13 @@ class LogSecrecyIT extends PostgresIT {
         String line = lan.add(tea, 2, key).get("line.lineId");
         lan.add(tea, 3, key);
         lan.set(line, 5);
+        assertThat(lan.page().body()).contains("ZQPRODUCT", "987654");
         lan.add(TestItem.of("ZQGONE"), 1);
         lan.add(new TestItem(tea.merchantId(), tea.storeId(), tea.productId(), "ZQ\\u0000"), 1);
         lan.add(new TestItem(tea.merchantId(), tea.storeId(), tea.productId(), "ZQ\"BROKEN"), 1);
         OTHERS.storesDown(true);
+        OTHERS.inventoryDown(true);
+        lan.page();
         lan.add(tea, 1);
         jdbc.execute("ALTER TABLE cart_lines ADD CONSTRAINT ck_test CHECK (quantity <> 77)");
         try {
@@ -41,7 +44,7 @@ class LogSecrecyIT extends PostgresIT {
             jdbc.execute("ALTER TABLE cart_lines DROP CONSTRAINT ck_test");
         }
 
-        assertThat(output).as("the capture works").contains("POST /v1/cart/me/lines").contains("23514").contains("TRACE");
+        assertThat(output).as("the capture works").contains("POST /v1/cart/me/lines").contains("GET /v1/cart/me ").contains("23514").contains("TRACE");
         for (String secret : new String[]{"ZQ", "987654", key.toString(), lan.token, OtherServices.SERVICE_TOKEN}) {
             assertThat(output.getAll().contains(secret)).as("%.12s in the log", secret).isFalse();
         }

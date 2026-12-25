@@ -2,6 +2,7 @@ package com.dotran.oms.cart.infrastructure.rest.exception;
 
 import com.dotran.oms.cart.domain.exception.CartRefusedException;
 import com.dotran.oms.cart.domain.exception.Refusal;
+import com.dotran.oms.cart.infrastructure.logging.Redacted;
 import com.dotran.oms.cart.infrastructure.metrics.CartMetrics;
 import com.dotran.oms.cart.infrastructure.persistence.DatabaseFailures;
 import com.dotran.oms.core.rest.ErrorResponse;

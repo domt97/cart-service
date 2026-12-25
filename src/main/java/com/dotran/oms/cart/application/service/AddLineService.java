@@ -4,7 +4,7 @@ import com.dotran.oms.cart.application.client.StoreFactsClient;
 import com.dotran.oms.cart.application.command.AddLineCmd;
 import com.dotran.oms.cart.application.dto.CartSummary;
 import com.dotran.oms.cart.application.dto.ChangedLine;
-import com.dotran.oms.cart.application.dto.StoreFacts;
+import com.dotran.oms.cart.domain.model.StoreFacts;
 import com.dotran.oms.cart.application.dto.StoreItems;
 import com.dotran.oms.cart.application.repository.AddKeyRepository;
 import com.dotran.oms.cart.application.repository.CartRepository;

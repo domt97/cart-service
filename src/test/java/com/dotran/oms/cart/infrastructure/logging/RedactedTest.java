@@ -1,4 +1,4 @@
-package com.dotran.oms.cart.infrastructure.rest.exception;
+package com.dotran.oms.cart.infrastructure.logging;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

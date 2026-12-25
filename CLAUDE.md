@@ -6,8 +6,7 @@ and races are `architecture/flows/cart.md`; its contract is `architecture/integr
 review a change gets: workspace `CLAUDE.md` → *Review policy*. Branches, CI and oms-core releases: workspace
 `architecture/delivery.md`.
 
-**State:** the cart can be changed and counted. Not built yet: the cart page (`GET /v1/cart/me`), the call to inventory-service, and the
-jobs that close overdue carts and delete old rows.
+**State:** ADR 0011, part A, is complete here: the cart, its page and the housekeeping. Not built: the real checkout (part B).
 
 ## Owns
 
@@ -21,7 +20,7 @@ The server cart: at most one live cart per customer, with items of several store
 
 - `customer_id` is the `sub` of the customer's token (`CustomerId`). Customer-owned data: **no merchant owns a cart**; the
   `merchant_id` of a line only names the store's merchant. A request reads and writes by `customer_id`, or by the id of a cart it read that way; only the
-  housekeeping jobs (not built yet) will work across customers.
+  housekeeping works across customers.
 - **One live cart per customer** is `uk_carts_live` (partial unique index), never a check in code.
 - **`closed_at` = `last_activity_at` + 168 hours**, whoever closes the cart. Hours, not `'7 days'`: that would shift with a clock
   change of the session's time zone.
@@ -46,11 +45,36 @@ lines, 10 stores, whether anything changed); the services only load, call it and
   `CartExceptionHandler` gives each its status and text.
 - **Numbers in bodies** are `JsonNode`s: Jackson would turn 1.5 into 1. `CartRestMapper` reports all wrong values at once.
 
+## The cart page
+`GET /v1/cart/me` (`GetCartService`): read the cart → commit → ask both services → `domain/model/CartPage` makes the flags and the money.
+
+- **Opening it is activity**, noted at most once an hour (`ActiveCart.stale`), so most views write nothing. The version stays.
+- The cart and its lines are read in **one statement**: a version never comes with the lines of another moment. When the job or
+  another device is faster than the page's own write, it reads once more, then `CART_BUSY`.
+- **The page is always answered**, whatever the other services do. A fact that is unknown never blocks, and is never shown as "not found",
+  "open" or "sold out".
+- The flags follow order-service's `QuoteReasonMapper`, and `CurrencyRules` is a copy of its class: a rule that changes there changes here. The names in
+  `StoreFlag` and `LineFlag` are the API's codes (renaming one is BREAKING).
+- Money (BR-ORD-04): each line is rounded HALF_UP to the currency's minor units, then added. `availableQuantity` is told only up to 5 (BR-CAT-04).
+- `closedCart`: only without a live cart, for the newest closed one, if it had items and was closed less than 30 days ago.
+
+## Housekeeping
+`HousekeepingJob`, every 5 minutes on every instance (`app.housekeeping`; `HOUSEKEEPING_ENABLED=false` switches it off): closes overdue carts,
+deletes carts closed 30 days ago with their lines, deletes keys of 24 hours.
+- Batches of 500 rows (100 carts to delete), each its own transaction of 10 s, at most 20 per step and run; what is left waits for the next run. The steps are
+  independent. At shutdown the running batch is the last one.
+- Rows are picked with `FOR UPDATE SKIP LOCKED`: instances share them and nobody waits. No lock is needed around the job.
+- Nothing depends on the job being on time: every call treats an overdue cart as closed. `OldestOverdueGauge` shows when it falls behind, also with the
+  job switched off.
+
 ## Calls to other services
-`POST /internal/v1/store/cart-items` of stores-service, through `infrastructure/client/InternalCalls`:
-- **One time limit for the token and the call together** (an add: 1.5 s), measured to the last byte of the body. No retry: the contract
-  says so, and the customer is waiting. On a timeout cancel the future that `sendAsync` returned, never one derived from it.
-- At most 16 calls at once per service, without waiting.
+`POST /internal/v1/store/cart-items` of stores-service (an add and the page) and `POST /internal/v1/inventory/availability` of inventory-service (the page),
+by `ServicesFacts` through `InternalCalls` (`infrastructure/client`):
+- **One time limit for the token and the calls together**: an add 1.5 s, the page 2 s with at most 1.5 s per call. Measured to the last byte of the
+  body. No retry: the contract says so, and the customer is waiting. On a timeout cancel the future that `sendAsync` returned, never one derived from it.
+- The page sends both calls before it waits for the first. Close every `Call`: that ends one nobody waits for.
+- At most 16 calls at once **per service**, without waiting. A place is given back when its own call ends, not when the page is done, so a service that
+  hangs never uses up the places of the other.
 - **No answer means unknown**, never "not found": an add gets 503 `STORE_UNAVAILABLE`, and nothing is written. A store or item
   that is missing in the answer, or lacks a field it always has, is left out and counted (INCOMPLETE_ANSWER). An item without a price cannot
   be added either.
@@ -98,15 +122,17 @@ is busy as well (`BrokenConnectionIT` freezes the database to prove it).
 
 ```
 CartServiceApplication        scans com.dotran.oms, minus oms-core's cloud package and its GlobalExceptionHandler
-domain/model                  Cart, CartLine, Item, ItemSnapshot, Quantity, SkuCode, Texts, CartChange (no Spring)
+domain/model                  Cart, CartLine, Item, ItemSnapshot, Quantity, SkuCode, Texts, CartChange; CartPage from CartFacts, with StoreFlag, LineFlag, CurrencyRules (no Spring)
 domain/exception              CartRefusedException + Refusal, InvalidFieldException
 application/usecase, service  one use case per call; CartTransactions, ExpectedUser
-application/repository        CartRepository, AddKeyRepository
-application/client            StoreFactsClient
-infrastructure/persistence    the two adapters (JdbcTemplate), DatabaseFailures
-infrastructure/client         ClientsConfig, InternalCalls, StoresCartItemsClient
+application/repository        CartRepository, AddKeyRepository, HousekeepingRepository
+application/client            StoreFactsClient (an add), CartFactsClient (the page)
+infrastructure/persistence    the adapters (JdbcTemplate), DatabaseFailures
+infrastructure/client         ClientsConfig, ServicesFacts, InternalCalls, the two services' messages
 infrastructure/rest           api, dto, mapper, exception
 infrastructure/metrics        CartMetrics
+infrastructure/scheduling     HousekeepingJob, OldestOverdueGauge
+infrastructure/logging        Redacted
 infrastructure/security       SecurityConfig, CurrentCustomer and its resolver, CustomerIds, ManagementPortRequestMatcher, denial metrics
 infrastructure/config         JacksonConfig (a number or boolean is never taken as text), JsonOnlyConfig
 infrastructure/web            RequestGuardFilter, AccessLogFilter
@@ -124,23 +150,25 @@ Besides Spring Boot's own; never an id in a tag:
 | `cart.add{result}` | adds: ADDED (a repeat too), or the code of the refusal; not the ones a busy database ended (`cart.busy`) |
 | `cart.conflict{reason}` | every 409, by code |
 | `cart.busy` | 503 `CART_BUSY` |
-| `cart.closed{by}` | overdue carts closed: CALL |
-| `cart.facts.unknown{source,reason}` | calls to `stores` without a usable answer: NO_TOKEN, TOO_MANY_CALLS, NO_ANSWER_IN_TIME, NOT_REACHABLE, REFUSED (401, 403), FAILED, UNREADABLE_ANSWER, INCOMPLETE_ANSWER, INTERRUPTED |
+| `cart.closed{by}` | overdue carts closed: CALL (a customer came back), JOB |
+| `cart.job.failures{step}` | failed steps of the housekeeping |
+| `cart.overdue.oldest.seconds` | gauge, read once a minute: how long the oldest overdue cart waits for the job; NaN when unknown |
+| `cart.facts.unknown{source,reason}` | calls to `stores` or `inventory` without a usable answer: NO_TOKEN, TOO_MANY_CALLS, NO_ANSWER_IN_TIME, NOT_REACHABLE, REFUSED (401, 403), FAILED, UNREADABLE_ANSWER, INCOMPLETE_ANSWER, INTERRUPTED |
 | `cart.service.token.failures{reason}` | failed fetches of the service token |
 | `cart.security.denied{reason}` | MISSING_TOKEN, INVALID_TOKEN, FORBIDDEN, KEYS_UNAVAILABLE |
 | `security.jwks.fetch.failures` | gauge: failed fetches of the signing keys in a row |
 
 Alerts to define with the alert backend (open question 70 in oms-workspace): `security.jwks.fetch.failures` > 0 for 2 min; any
 KEYS_UNAVAILABLE; a spike of INVALID_TOKEN; any REFUSED of `cart.facts.unknown` or `cart.service.token.failures` (a wrong setting, needs
-a person); the other `cart.facts.unknown`, `cart.add{STORE_UNAVAILABLE}` and `cart.busy` rising; 5xx answers rising; `hikaricp.connections.pending` > 0 for 1 min.
+a person); the other `cart.facts.unknown`, `cart.add{STORE_UNAVAILABLE}` and `cart.busy` rising; `cart.overdue.oldest.seconds` > 1 hour, or NaN for 10 min; `cart.job.failures` rising; 5xx answers rising; `hikaricp.connections.pending` > 0 for 1 min.
 
 ## Tests
 - `./gradlew test`: no Docker. `ApplicationConfigTest` pins the committed settings, `SecuritySliceTest` the chains and
-  `ErrorAnswersSliceTest` the shared error answers, because the integration job is not a required check. `CartTest` the rules, `InternalCallsTest` the call against a real HTTP server,
+  `ErrorAnswersSliceTest` the shared error answers, because the integration job is not a required check. `CartTest` and `CartPageTest` the rules, `InternalCallsTest` the calls against a real HTTP server,
   `CartControllerSliceTest` the contract's answers and their order.
 - `./gradlew integrationTest` (Docker): `support/PostgresIT` starts the whole application on random ports with one Postgres 16
-  container, `TokenIssuer`, which signs real tokens as Keycloak would, and `OtherServices`, a stand-in for stores-service. `CartLinesIT` (the
-  contract end to end, two customers, the 7 days), `CartRaceIT` (the races of `flows/cart.md`, the other side held open),
+  container, `TokenIssuer`, which signs real tokens as Keycloak would, and `OtherServices`, a stand-in for stores-service and inventory-service. The job is off there; `HousekeepingIT` calls the steps, and checks the indexes with Postgres's own counters. `CartLinesIT` (the
+  contract end to end, two customers, the 7 days), `CartPageIT`, `CartRaceIT` (the races of `flows/cart.md`, the other side held open),
   `ConnectionUseIT`, `LogSecrecyIT` (root at TRACE). `CartTablesIT` (V1, the constraints by name),
   `ClosedServiceIT` (what each port answers without and with a real token, the guard on real requests), `BrokenConnectionIT`. Random ports are a
   stated exception to sa-testing-strategy rule 8: MockMvc cannot show two ports.
@@ -156,7 +184,7 @@ Branch **from `develop`** (`feature/…`, `fix/…`), PR **into `develop`**. Nev
   `development` repo; Swagger at `http://localhost:8108/swagger-ui.html`, health at `http://localhost:9108/actuator/health`.
 - Elsewhere `OMS_SECURITY_ISSUER_URI` and `OMS_SECURITY_JWK_SET_URI` are required (no default), and `DB_URL` (with
   `currentSchema=cart`), `DB_USER`, `DB_PASSWORD`,
-  `STORES_SERVICE_URL`, `OMS_SERVICE_TOKEN_URI`, `CART_SERVICE_CLIENT_SECRET`. A missing one stops the start and is named.
+  `STORES_SERVICE_URL`, `INVENTORY_SERVICE_URL`, `OMS_SERVICE_TOKEN_URI`, `CART_SERVICE_CLIENT_SECRET`. A missing one stops the start and is named.
 
 ## Pitfalls
 - Do not add `spring.profiles.include: core`: oms-core's `application-core.yaml` turns the API docs on and sets AWS

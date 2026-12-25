@@ -10,6 +10,15 @@ spring:
   # this service wants neither (ApplicationConfigTest).
   lifecycle:
     timeout-per-shutdown-phase: 20s
+  task:
+    scheduling:
+      pool:
+        # The jobs and the gauge that watches them.
+        size: 2
+      shutdown:
+        # HousekeepingJob starts no batch after this, and the running one ends within its 10 s.
+        await-termination: true
+        await-termination-period: 12s
   mvc:
     # Never log request parameters or headers (tokens and what a customer buys pass through this service).
     log-request-details: false
@@ -81,6 +90,9 @@ app:
     stores:
       base-url: ${STORES_SERVICE_URL}
       connect-timeout: PT0.5S
+    inventory:
+      base-url: ${INVENTORY_SERVICE_URL}
+      connect-timeout: PT0.5S
     # This service's own token (client credentials, audience oms-internal) for the /internal calls. No defaults here either:
     # a missing setting fails the startup (localdev sets them in application-localdev.yaml).
     service-token:
@@ -93,6 +105,12 @@ app:
       call-timeout: PT1S
       # After a failed fetch no request asks again for this long: a customer waits for each try.
       retry-pause: PT5S
+  housekeeping:
+    # Closes carts after 168 hours without activity, deletes closed ones after 30 days and the keys of adds after 24 hours.
+    enabled: ${HOUSEKEEPING_ENABLED:true}
+    interval: PT5M
+    # cart.overdue.oldest.seconds; read also when the jobs are off.
+    gauge-interval: PT1M
   swagger:
     title: Cart Service API
     version: v1

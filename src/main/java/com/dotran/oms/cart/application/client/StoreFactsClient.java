@@ -1,6 +1,6 @@
 package com.dotran.oms.cart.application.client;
 
-import com.dotran.oms.cart.application.dto.StoreFacts;
+import com.dotran.oms.cart.domain.model.StoreFacts;
 import com.dotran.oms.cart.application.dto.StoreItems;
 import com.dotran.oms.core.domain.id.StoreId;
 
@@ -13,7 +13,8 @@ import java.util.Optional;
 public interface StoreFactsClient {
 
     /**
-     * One call for all stores. Never throws and never repeats: empty means that the facts are unknown.
+     * One call for all stores, never repeated. A service that fails or is late never throws: empty means that the facts are
+     * unknown.
      *
      * @param timeLeft for the whole call, the fetch of the service token included
      */

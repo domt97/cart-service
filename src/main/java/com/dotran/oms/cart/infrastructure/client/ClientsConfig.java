@@ -1,6 +1,5 @@
 package com.dotran.oms.cart.infrastructure.client;
 
-import com.dotran.oms.cart.application.client.StoreFactsClient;
 import com.dotran.oms.cart.infrastructure.metrics.CartMetrics;
 import com.dotran.oms.core.rest.client.ServiceTokenClient;
 import com.dotran.oms.core.rest.client.ServiceTokenProperties;
@@ -37,8 +36,22 @@ public class ClientsConfig {
     }
 
     @Bean
-    StoreFactsClient storeFactsClient(ServiceProperties storesProperties, ServiceTokenClient serviceToken, CartMetrics metrics) {
-        return new StoresCartItemsClient(new InternalCalls("stores", storesProperties.address("app.clients.stores.base-url"),
-                storesProperties.getConnectTimeout(), serviceToken, metrics));
+    @ConfigurationProperties("app.clients.inventory")
+    ServiceProperties inventoryProperties() {
+        return new ServiceProperties();
+    }
+
+    /** One object for both ports: the 16 places per service count for the add and the page together. */
+    @Bean
+    ServicesFacts servicesFacts(ServiceProperties storesProperties, ServiceProperties inventoryProperties,
+                                ServiceTokenClient serviceToken, CartMetrics metrics) {
+        return new ServicesFacts(serviceToken, calls("stores", storesProperties, serviceToken, metrics),
+                calls("inventory", inventoryProperties, serviceToken, metrics));
+    }
+
+    private static InternalCalls calls(String service, ServiceProperties properties, ServiceTokenClient serviceToken,
+                                       CartMetrics metrics) {
+        return new InternalCalls(service, properties.address("app.clients." + service + ".base-url"),
+                properties.getConnectTimeout(), serviceToken, metrics);
     }
 }

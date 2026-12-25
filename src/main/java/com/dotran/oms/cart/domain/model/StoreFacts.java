@@ -1,4 +1,4 @@
-package com.dotran.oms.cart.application.dto;
+package com.dotran.oms.cart.domain.model;
 
 import java.math.BigDecimal;
 import java.util.List;

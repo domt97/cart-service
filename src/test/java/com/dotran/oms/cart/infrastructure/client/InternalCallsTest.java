@@ -1,7 +1,9 @@
 package com.dotran.oms.cart.infrastructure.client;
 
-import com.dotran.oms.cart.application.dto.StoreFacts;
+import com.dotran.oms.cart.domain.model.StockFacts;
+import com.dotran.oms.cart.domain.model.StoreFacts;
 import com.dotran.oms.cart.application.dto.StoreItems;
+import com.dotran.oms.cart.domain.model.CartFacts;
 import com.dotran.oms.cart.domain.model.SkuCode;
 import com.dotran.oms.cart.infrastructure.metrics.CartMetrics;
 import com.dotran.oms.core.domain.id.MerchantId;
@@ -42,10 +44,11 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Against a real HTTP server that also hands out the service token. */
 @ExtendWith(OutputCaptureExtension.class)
-@DisplayName("The call to stores-service")
+@DisplayName("The calls to other services")
 class InternalCallsTest {
 
     private static final String TOKEN = "ZQTOKEN";
@@ -66,16 +69,23 @@ class InternalCallsTest {
     private volatile Answer storeAnswer;
     private volatile HttpExchange seen;
     private volatile String seenBody;
-    private final StoresCartItemsClient client;
+    private final ServicesFacts client;
+    private volatile Answer stockAnswer = exchange -> answer(exchange, 200, "{\"stores\":[]}");
+    private volatile HttpExchange stockSeen;
 
     InternalCallsTest() throws IOException {
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.setExecutor(threads);
         server.createContext("/token", exchange -> run(tokenAnswer, exchange));
-        server.createContext(StoresCartItemsClient.PATH, exchange -> {
+        server.createContext(CartItemsMessage.PATH, exchange -> {
             seen = exchange;
             seenBody = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             run(storeAnswer, exchange);
+        });
+        server.createContext(AvailabilityMessage.PATH, exchange -> {
+            stockSeen = exchange;
+            exchange.getRequestBody().readAllBytes();
+            run(stockAnswer, exchange);
         });
         server.start();
         CartMetrics metrics = new CartMetrics(registry);
@@ -83,8 +93,10 @@ class InternalCallsTest {
         token.setClientId("cart-service");
         token.setClientSecret("ZQSECRET");
         token.setUri(url() + "/token");
-        client = new StoresCartItemsClient(new InternalCalls("stores", URI.create(url()), Duration.ofMillis(500),
-                new ServiceTokenClient(token, Clock.systemUTC(), metrics::tokenFailed), metrics));
+        ServiceTokenClient serviceToken = new ServiceTokenClient(token, Clock.systemUTC(), metrics::tokenFailed);
+        client = new ServicesFacts(serviceToken,
+                new InternalCalls("stores", URI.create(url()), Duration.ofMillis(500), serviceToken, metrics),
+                new InternalCalls("inventory", URI.create(url()), Duration.ofMillis(500), serviceToken, metrics));
     }
 
     @AfterEach
@@ -120,7 +132,24 @@ class InternalCallsTest {
     }
 
     private double unknown(String reason) {
-        return registry.counter("cart.facts.unknown", "source", "stores", "reason", reason).count();
+        return unknown("stores", reason);
+    }
+
+    private double unknown(String source, String reason) {
+        return registry.counter("cart.facts.unknown", "source", source, "reason", reason).count();
+    }
+
+    private static final String STORE_OK = """
+            {"stores":[{"storeId":"%s","found":true,"name":"Tea House","merchantStatus":"ACTIVE","open":true,"skus":[{"sku":"ZQSKU",
+            "found":true,"productId":"%s","productName":"Tea","status":"ACTIVE","productStatus":"ACTIVE"}]}]}
+            """.formatted(STORE.getValue(), MERCHANT.getValue());
+    private static final String STOCK_OK = """
+            {"stores":[{"merchantId":"%s","storeId":"%s","skus":[{"sku":"ZQSKU","found":true,"productId":"%s","orderable":true,
+            "available":7,"more":1}]}]}
+            """.formatted(MERCHANT.getValue(), STORE.getValue(), MERCHANT.getValue());
+
+    private void hang(HttpExchange exchange) throws InterruptedException {
+        end.await();
     }
 
     @Test
@@ -152,14 +181,10 @@ class InternalCallsTest {
     @ValueSource(strings = {"name", "merchantStatus", "open", "sku", "productId", "productName", "status", "productStatus", "skus"})
     @DisplayName("a found store or item without a field it always has is unknown, not \"not found\", and is counted")
     void incomplete(String missing) {
-        String full = """
-                {"stores":[{"storeId":"%s","found":true,"name":"Tea House","merchantStatus":"ACTIVE","open":true,"skus":[{"sku":"ZQSKU",
-                "found":true,"productId":"%s","productName":"Tea","status":"ACTIVE","productStatus":"ACTIVE"}]}]}
-                """.formatted(STORE.getValue(), MERCHANT.getValue());
-        storeAnswer = exchange -> answer(exchange, 200, full);
+        storeAnswer = exchange -> answer(exchange, 200, STORE_OK);
         assertThat(ask(LONG).orElseThrow().get(STORE).skus()).containsKey("ZQSKU");
         assertThat(unknown("INCOMPLETE_ANSWER")).isZero();
-        storeAnswer = exchange -> answer(exchange, 200, full.replace("\"" + missing + "\":", "\"renamed\":"));
+        storeAnswer = exchange -> answer(exchange, 200, STORE_OK.replace("\"" + missing + "\":", "\"renamed\":"));
         StoreFacts store = ask(LONG).orElseThrow().get(STORE);
         assertThat(store == null || store.skus().isEmpty()).isTrue();
         assertThat(unknown("INCOMPLETE_ANSWER")).isEqualTo(1);
@@ -281,5 +306,126 @@ class InternalCallsTest {
         server.stop(0);
         assertThat(ask(LONG)).isEmpty();
         assertThat(unknown("NOT_REACHABLE")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("the page asks both at the same time, with one token")
+    void sideBySide() {
+        CountDownLatch both = new CountDownLatch(2);
+        storeAnswer = exchange -> {
+            both.countDown();
+            both.await(5, TimeUnit.SECONDS);
+            answer(exchange, 200, STORE_OK);
+        };
+        stockAnswer = exchange -> {
+            both.countDown();
+            both.await(5, TimeUnit.SECONDS);
+            answer(exchange, 200, STOCK_OK);
+        };
+        CartFacts facts = client.cartFactsOf(ITEMS, Duration.ofSeconds(2));
+        assertThat(both.getCount()).as("neither waited for the other").isZero();
+        assertThat(facts.stores().get(STORE).name()).isEqualTo("Tea House");
+        assertThat(facts.stock().get(STORE)).containsEntry("ZQSKU", new StockFacts(true, MERCHANT.getValue(), true, 7));
+        assertThat(stockSeen.getRequestHeaders().getFirst("Authorization")).isEqualTo("Bearer " + TOKEN);
+    }
+
+    @Test
+    @DisplayName("one service failing leaves the facts of the other; both hanging end together after 1.5 seconds")
+    void oneFails() {
+        storeAnswer = exchange -> answer(exchange, 500, "");
+        stockAnswer = exchange -> answer(exchange, 200, STOCK_OK);
+        CartFacts facts = client.cartFactsOf(ITEMS, LONG);
+        assertThat(facts.stores()).isEmpty();
+        assertThat(facts.stock()).containsKey(STORE);
+
+        storeAnswer = exchange -> answer(exchange, 200, STORE_OK);
+        stockAnswer = exchange -> answer(exchange, 503, "");
+        facts = client.cartFactsOf(ITEMS, LONG);
+        assertThat(facts.stores()).containsKey(STORE);
+        assertThat(facts.stock()).isEmpty();
+        assertThat(unknown("inventory", "FAILED")).isEqualTo(1);
+
+        storeAnswer = this::hang;
+        stockAnswer = this::hang;
+        long start = System.nanoTime();
+        assertThat(client.cartFactsOf(ITEMS, LONG)).isEqualTo(new CartFacts(Map.of(), Map.of()));
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isBetween(Duration.ofMillis(1400), Duration.ofMillis(2300));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"sku", "found", "productId", "orderable", "available", "skus", "storeId"})
+    @DisplayName("a stock answer without a field it always has is unknown, not sold out, and is counted")
+    void incompleteStock(String missing) {
+        storeAnswer = exchange -> answer(exchange, 200, STORE_OK);
+        stockAnswer = exchange -> answer(exchange, 200, STOCK_OK.replace("\"" + missing + "\":", "\"renamed\":"));
+        assertThat(client.cartFactsOf(ITEMS, LONG).stock().getOrDefault(STORE, Map.of())).isEmpty();
+        assertThat(unknown("inventory", "INCOMPLETE_ANSWER")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("without a token neither is asked, and both count it")
+    void noTokenForThePage() {
+        tokenAnswer = exchange -> answer(exchange, 401, "{}");
+        assertThat(client.cartFactsOf(ITEMS, LONG)).isEqualTo(new CartFacts(Map.of(), Map.of()));
+        assertThat(seen).isNull();
+        assertThat(stockSeen).isNull();
+        assertThat(unknown("stores", "NO_TOKEN") + unknown("inventory", "NO_TOKEN")).isEqualTo(2);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("a service that hangs takes its own 16 places only, and gives them back; the other one still answers")
+    void placesPerService(boolean inventoryHangs) throws Exception {
+        String hanging = inventoryHangs ? "inventory" : "stores";
+        storeAnswer = exchange -> answer(exchange, 200, STORE_OK);
+        ask(LONG); // gets the token
+        for (int round = 1; round <= 2; round++) {
+            CountDownLatch arrived = new CountDownLatch(InternalCalls.MAX_CALLS);
+            Answer hang = exchange -> {
+                arrived.countDown();
+                end.await();
+            };
+            storeAnswer = inventoryHangs ? exchange -> answer(exchange, 200, STORE_OK) : hang;
+            stockAnswer = inventoryHangs ? hang : exchange -> answer(exchange, 200, STOCK_OK);
+            List<Future<CartFacts>> pages = new ArrayList<>();
+            for (int i = 0; i < InternalCalls.MAX_CALLS; i++) {
+                pages.add(threads.submit(() -> client.cartFactsOf(ITEMS, LONG)));
+            }
+            assertThat(arrived.await(1400, TimeUnit.MILLISECONDS)).as("round " + round).isTrue();
+            pages.add(threads.submit(() -> client.cartFactsOf(ITEMS, LONG)));
+            for (Future<CartFacts> page : pages) {
+                CartFacts facts = page.get(5, TimeUnit.SECONDS);
+                assertThat((inventoryHangs ? facts.stores() : facts.stock()).containsKey(STORE)).isTrue();
+            }
+            assertThat(unknown(hanging, "TOO_MANY_CALLS")).isEqualTo(round);
+        }
+        assertThat(unknown(inventoryHangs ? "stores" : "inventory", "TOO_MANY_CALLS")).isZero();
+    }
+
+    @Test
+    @DisplayName("the page's limit holds for a slow token and both calls together")
+    void slowTokenForThePage() {
+        tokenAnswer = exchange -> {
+            Thread.sleep(900);
+            answer(exchange, 200, "{\"access_token\":\"" + TOKEN + "\",\"expires_in\":300}");
+        };
+        storeAnswer = this::hang;
+        stockAnswer = this::hang;
+        long start = System.nanoTime();
+        assertThat(client.cartFactsOf(ITEMS, Duration.ofSeconds(2)).stores()).isEmpty();
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).as("not 0.9 + 1.5")
+                .isBetween(Duration.ofMillis(1900), Duration.ofMillis(2350));
+        assertThat(unknown("stores", "NO_ANSWER_IN_TIME") + unknown("inventory", "NO_ANSWER_IN_TIME")).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("a token that cannot be sent is a fault: no place is lost, and the exception does not quote it")
+    void unusableToken() {
+        tokenAnswer = exchange -> answer(exchange, 200, "{\"access_token\":\"ZQ\\u0001BAD\",\"expires_in\":300}");
+        for (int i = 0; i <= InternalCalls.MAX_CALLS; i++) {
+            assertThatThrownBy(() -> client.cartFactsOf(ITEMS, LONG)).isInstanceOf(IllegalStateException.class)
+                    .hasMessage("A call that cannot be sent").hasNoCause();
+        }
+        assertThat(unknown("TOO_MANY_CALLS")).isZero();
     }
 }
