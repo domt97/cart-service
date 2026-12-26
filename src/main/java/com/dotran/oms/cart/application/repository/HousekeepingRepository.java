@@ -9,6 +9,8 @@ public interface HousekeepingRepository {
 
     int deleteAddKeys(int max);
 
+    int deleteDecidedCheckouts(int max);
+
     /** How long the oldest overdue cart has been waiting to be closed; 0 when none is. */
     double oldestOverdueSeconds();
 }

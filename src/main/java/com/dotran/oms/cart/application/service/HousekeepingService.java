@@ -26,6 +26,7 @@ public class HousekeepingService implements HousekeepingUseCase {
             case CLOSE_OVERDUE_CARTS -> batches(ROWS, housekeeping::closeOverdueCarts, stop);
             case DELETE_CLOSED_CARTS -> batches(CARTS_TO_DELETE, housekeeping::deleteClosedCarts, stop);
             case DELETE_ADD_KEYS -> batches(ROWS, housekeeping::deleteAddKeys, stop);
+            case DELETE_DECIDED_CHECKOUTS -> batches(ROWS, housekeeping::deleteDecidedCheckouts, stop);
         };
     }
 

@@ -40,7 +40,7 @@ repositories {
 
 dependencies {
 
-	// Plain JDBC (three tables): oms-core's JPA starter is left out, so Hibernate is never built.
+	// Plain JDBC (five tables): oms-core's JPA starter is left out, so Hibernate is never built.
 	implementation("com.dotran.oms:oms-core:${coreVersion}") {
 		exclude group: 'org.springframework.boot', module: 'spring-boot-starter-data-jpa'
 	}
@@ -49,6 +49,7 @@ dependencies {
 	// No spring-boot-starter-validation: the domain checks the values, and nothing can log a rejected one.
 	implementation 'org.springframework.boot:spring-boot-starter-jdbc'
 	implementation 'org.postgresql:postgresql'
+	implementation 'org.springframework.kafka:spring-kafka'
 	implementation 'org.flywaydb:flyway-core'
 	// Health and metrics on the management port only (SecurityConfig).
 	implementation 'org.springframework.boot:spring-boot-starter-actuator'
@@ -62,6 +63,8 @@ dependencies {
 
 	testImplementation 'org.springframework.boot:spring-boot-starter-test'
 	testImplementation 'org.springframework.security:spring-security-test'
+	// Validates messages against copies of the contracts of oms-workspace (src/test/resources/contracts).
+	testImplementation 'com.networknt:json-schema-validator:1.5.7'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
@@ -85,6 +88,7 @@ testing {
 				implementation 'org.springframework.boot:spring-boot-starter-test'
 				implementation 'org.springframework.security:spring-security-test'
 				implementation 'org.testcontainers:postgresql'
+				implementation 'org.testcontainers:kafka'
 				implementation 'org.testcontainers:junit-jupiter'
 				runtimeOnly 'org.junit.platform:junit-platform-launcher'
 			}

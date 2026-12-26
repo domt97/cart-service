@@ -118,6 +118,28 @@ class HousekeepingIT extends PostgresIT {
     }
 
     @Test
+    @DisplayName("checkouts decided 30 days ago go although their cart lives on; an open one and a younger one stay")
+    void decidedCheckouts() {
+        live(4, "1 hour");
+        jdbc.update("UPDATE carts SET status = 'CHECKING_OUT' WHERE id = (SELECT id FROM carts LIMIT 1)");
+        checkouts("720 hours", 1);
+        checkouts("719 hours 59 minutes", 2);
+        jdbc.update("INSERT INTO cart_checkouts (cart_id, cart_version, customer_id, status, content, requested_at, next_action_at) "
+                + "SELECT id, version, customer_id, 'PLACING', '{}', now() - interval '900 hours', now() FROM carts WHERE status = 'CHECKING_OUT'");
+        assertThat(run(Step.DELETE_DECIDED_CHECKOUTS)).isEqualTo(4);
+        assertThat(count("cart_checkouts WHERE status = 'REJECTED' AND cart_version = 12")).isEqualTo(4);
+        assertThat(count("cart_checkouts WHERE status = 'PLACING'")).isEqualTo(1);
+        assertThat(count("carts")).isEqualTo(4);
+    }
+
+    /** A refused checkout for every cart, decided this long ago. */
+    private void checkouts(String age, int number) {
+        jdbc.update("INSERT INTO cart_checkouts (cart_id, cart_version, customer_id, status, requested_at, checkout_id, reasons, decided_at) "
+                + "SELECT id, 10 + ?, customer_id, 'REJECTED', now() - ?::interval, gen_random_uuid(), '[]', now() - ?::interval FROM carts",
+                number, age, age);
+    }
+
+    @Test
     @DisplayName("a cart another transaction holds is passed over without waiting; one used meanwhile stays open")
     void passesOver() throws Exception {
         live(3, "200 hours");
@@ -181,7 +203,9 @@ class HousekeepingIT extends PostgresIT {
         lineInEachCart();
         keys(20_000, "1 hour");
         keys(600, "30 hours");
-        jdbc.execute("ANALYZE carts, cart_lines, cart_add_keys");
+        checkouts("1 hour", 1);
+        jdbc.update("UPDATE cart_checkouts SET decided_at = now() - interval '800 hours' WHERE cart_id IN (SELECT id FROM carts LIMIT 600)");
+        jdbc.execute("ANALYZE carts, cart_lines, cart_add_keys, cart_checkouts");
         CustomerId someone = CustomerId.of(jdbc.queryForObject("SELECT customer_id FROM carts WHERE status = 'ACTIVE' LIMIT 1",
                 UUID.class));
         CustomerId before = CustomerId.of(jdbc.queryForObject("SELECT customer_id FROM carts WHERE status = 'ABANDONED' LIMIT 1",
@@ -196,6 +220,7 @@ class HousekeepingIT extends PostgresIT {
         uses("ix_carts_activity", false, () -> repository.closeOverdueCarts(500));
         uses("ix_carts_closed", false, () -> repository.deleteClosedCarts(100));
         uses("ix_cart_add_keys_created", false, () -> repository.deleteAddKeys(500));
+        uses("ix_cart_checkouts_decided", false, () -> repository.deleteDecidedCheckouts(500));
     }
 
     /** By Postgres's own counters, for the very SQL of the service. */
