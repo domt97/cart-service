@@ -84,8 +84,8 @@ public class CartExceptionHandler extends GlobalExceptionHandler {
     private static HttpStatus statusOf(Refusal refusal) {
         return switch (refusal) {
             case ITEM_NOT_FOUND, LINE_NOT_FOUND -> HttpStatus.NOT_FOUND;
-            case SIGNED_IN_USER_CHANGED, CART_FULL, CART_STORES_FULL, IDEMPOTENCY_KEY_REUSED, CART_CHANGED ->
-                    HttpStatus.CONFLICT;
+            case SIGNED_IN_USER_CHANGED, CART_FULL, CART_STORES_FULL, IDEMPOTENCY_KEY_REUSED, CART_CHANGED,
+                 CHECKOUT_IN_PROGRESS -> HttpStatus.CONFLICT;
             case STORE_UNAVAILABLE, CART_BUSY -> HttpStatus.SERVICE_UNAVAILABLE;
         };
     }
@@ -99,6 +99,7 @@ public class CartExceptionHandler extends GlobalExceptionHandler {
             case CART_STORES_FULL -> "The cart holds items of 10 stores already";
             case IDEMPOTENCY_KEY_REUSED -> "The Idempotency-Key was used for another add";
             case CART_CHANGED -> "The cart has changed, reload the page";
+            case CHECKOUT_IN_PROGRESS -> "An order is being placed from this cart, it cannot change now";
             case STORE_UNAVAILABLE -> "The item cannot be checked now, try again";
             case CART_BUSY -> "The service is busy, try again";
         };

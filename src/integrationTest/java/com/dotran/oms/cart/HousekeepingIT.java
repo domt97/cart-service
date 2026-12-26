@@ -99,6 +99,25 @@ class HousekeepingIT extends PostgresIT {
     }
 
     @Test
+    @DisplayName("a cart that is being ordered is never closed or counted as overdue; an ordered one goes after 30 days, with its checkout")
+    void ordered() {
+        live(1, "2000 hours");
+        jdbc.update("UPDATE carts SET status = 'CHECKING_OUT'");
+        closed(2, "720 hours");
+        closed(1, "719 hours");
+        jdbc.update("UPDATE carts SET status = 'CHECKED_OUT' WHERE status = 'ABANDONED'");
+        lineInEachCart();
+        jdbc.update("INSERT INTO cart_checkouts (cart_id, cart_version, customer_id, status, requested_at, checkout_id, orders, decided_at) "
+                + "SELECT id, version, customer_id, 'PLACED', now(), gen_random_uuid(), '[]', now() FROM carts WHERE status = 'CHECKED_OUT'");
+        assertThat(repository.oldestOverdueSeconds()).isZero();
+        assertThat(run(Step.CLOSE_OVERDUE_CARTS)).isZero();
+        assertThat(run(Step.DELETE_CLOSED_CARTS)).isEqualTo(2);
+        assertThat(count("carts WHERE status = 'CHECKING_OUT'")).isEqualTo(1);
+        assertThat(count("cart_lines")).isEqualTo(2);
+        assertThat(count("cart_checkouts")).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("a cart another transaction holds is passed over without waiting; one used meanwhile stays open")
     void passesOver() throws Exception {
         live(3, "200 hours");
@@ -168,9 +187,9 @@ class HousekeepingIT extends PostgresIT {
         CustomerId before = CustomerId.of(jdbc.queryForObject("SELECT customer_id FROM carts WHERE status = 'ABANDONED' LIMIT 1",
                 UUID.class));
 
-        uses("uk_carts_live", true, () -> carts.findActive(someone));
-        uses("uk_cart_lines_item", true, () -> carts.findActive(someone));
-        uses("uk_carts_live", true, () -> carts.summary(someone));
+        uses("uk_carts_open", true, () -> carts.findOpen(someone));
+        uses("uk_cart_lines_item", true, () -> carts.findOpen(someone));
+        uses("uk_carts_open", true, () -> carts.summary(someone));
         uses("ix_carts_newest_closed", true, () -> carts.newestClosed(before));
         uses("ix_carts_activity", true, repository::oldestOverdueSeconds);
         // The planner may read this small table as a whole to join the 500 picked rows; picking them must not.

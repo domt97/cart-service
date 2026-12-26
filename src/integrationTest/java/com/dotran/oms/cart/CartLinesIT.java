@@ -197,6 +197,33 @@ class CartLinesIT extends PostgresIT {
     }
 
     @Test
+    @DisplayName("while the cart is being ordered every change is 409 and writes nothing, also after 7 days; the repeat of an add is answered")
+    void beingOrdered() {
+        UUID key = UUID.randomUUID();
+        Answer first = lan.add(tea, 2, key);
+        String line = first.get("line.lineId");
+        String cart = first.get("cartId");
+        age("200 hours");
+        startOrdering(lan);
+        String before = tables();
+        UUID fresh = UUID.randomUUID();
+        refused(lan.add(milk, 1, fresh), 409, "CHECKOUT_IN_PROGRESS");
+        refused(lan.add(tea, 1), 409, "CHECKOUT_IN_PROGRESS");
+        refused(lan.set(line, 2), 409, "CHECKOUT_IN_PROGRESS");
+        refused(lan.set(UUID.randomUUID().toString(), 2), 409, "CHECKOUT_IN_PROGRESS");
+        refused(lan.remove(line), 409, "CHECKOUT_IN_PROGRESS");
+        refused(lan.clear(cart, 1), 409, "CHECKOUT_IN_PROGRESS");
+        refused(lan.add(TestItem.of("NOBODY"), 1), 404, "ITEM_NOT_FOUND");
+        assertThat(lan.add(tea, 2, key).body()).isEqualTo(first.body());
+        assertThat(lan.summary().counts()).isEqualTo("1/2/1");
+        assertThat(tables()).isEqualTo(before);
+
+        jdbc.update("UPDATE carts SET status = 'CHECKED_OUT', closed_at = now()");
+        assertThat(lan.summary().counts()).isEqualTo("null/0/0");
+        assertThat(lan.add(milk, 1, fresh).counts()).as("a new cart, and the refused key was free").isEqualTo("1/1/1");
+    }
+
+    @Test
     @DisplayName("an add saves the price of now, also for an item that is in the cart")
     void newPrice() {
         lan.add(tea, 99);

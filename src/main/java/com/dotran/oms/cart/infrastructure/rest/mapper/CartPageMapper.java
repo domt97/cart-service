@@ -19,7 +19,7 @@ public class CartPageMapper {
         CartPage page = view.page();
         List<CartResponse.Store> stores = page.stores().stream().map(CartPageMapper::store).toList();
         return new CartResponse(cart.customerId().getValue(), cart.cartId() == null ? null : cart.cartId().getValue(),
-                cart.version(), cart.itemCount(), cart.lineCount(), stores, plain(page.total()), page.currency(),
+                view.status(), cart.version(), cart.itemCount(), cart.lineCount(), stores, plain(page.total()), page.currency(),
                 page.checkoutBlocked(), closed(view.closedCart()));
     }
 

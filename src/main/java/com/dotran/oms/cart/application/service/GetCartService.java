@@ -1,10 +1,10 @@
 package com.dotran.oms.cart.application.service;
 
 import com.dotran.oms.cart.application.client.CartFactsClient;
-import com.dotran.oms.cart.application.dto.ActiveCart;
 import com.dotran.oms.cart.application.dto.CartSummary;
 import com.dotran.oms.cart.application.dto.CartView;
 import com.dotran.oms.cart.application.dto.ClosedCart;
+import com.dotran.oms.cart.application.dto.OpenCart;
 import com.dotran.oms.cart.application.dto.StoreItems;
 import com.dotran.oms.cart.application.repository.CartRepository;
 import com.dotran.oms.cart.application.usecase.GetCartUseCase;
@@ -52,24 +52,24 @@ public class GetCartService implements GetCartUseCase {
         List<CartLine> lines = stored.live().map(Cart::getLines).orElse(List.of());
         CartFacts facts = lines.isEmpty() ? CartFacts.UNKNOWN : client.cartFactsOf(itemsOf(lines), TIME_FOR_FACTS);
         return new CartView(stored.live().map(CartSummary::of).orElseGet(() -> CartSummary.none(customerId)),
-                CartPage.of(lines, facts), stored.closed().orElse(null));
+                stored.live().map(Cart::getStatus).orElse(null), CartPage.of(lines, facts), stored.closed().orElse(null));
     }
 
     private Stored open(CustomerId customerId) {
         for (int pass = 0; pass < PASSES; pass++) {
-            Optional<ActiveCart> active = carts.findActive(customerId);
-            if (active.isEmpty()) {
+            Optional<OpenCart> open = carts.findOpen(customerId);
+            if (open.isEmpty()) {
                 return new Stored(Optional.empty(), carts.newestClosed(customerId));
             }
-            Cart cart = active.get().cart();
-            if (active.get().overdue()) {
+            Cart cart = open.get().cart();
+            if (open.get().overdue()) {
                 if (carts.closeIfOverdue(cart.getId())) {
                     return new Stored(Optional.empty(), carts.newestClosed(customerId));
                 }
-            } else if (!active.get().stale() || carts.noteActivity(cart.getId())) {
+            } else if (!open.get().stale() || carts.noteActivity(cart.getId())) {
                 return new Stored(Optional.of(cart), Optional.empty());
             }
-            // The job, or another device, was faster: read what it left.
+            // The job, another device or a checkout was faster: read what it left.
         }
         throw new CartRefusedException(Refusal.CART_BUSY);
     }

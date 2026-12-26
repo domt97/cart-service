@@ -7,6 +7,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import static com.dotran.oms.cart.infrastructure.persistence.CartPersistenceAdapter.CLOSED;
+import static com.dotran.oms.cart.infrastructure.persistence.CartPersistenceAdapter.ENDED;
 import static com.dotran.oms.cart.infrastructure.persistence.CartPersistenceAdapter.KEPT_AFTER_CLOSING;
 import static com.dotran.oms.cart.infrastructure.persistence.CartPersistenceAdapter.OVERDUE;
 
@@ -32,7 +33,7 @@ public class HousekeepingPersistenceAdapter implements HousekeepingRepository {
 
     @Override
     public int deleteClosedCarts(int max) {
-        return jdbc.update("WITH due AS MATERIALIZED (SELECT id FROM carts WHERE status = 'ABANDONED' AND closed_at <= now() - "
+        return jdbc.update("WITH due AS MATERIALIZED (SELECT id FROM carts WHERE " + ENDED + " AND closed_at <= now() - "
                 + KEPT_AFTER_CLOSING + " ORDER BY closed_at LIMIT ? FOR UPDATE SKIP LOCKED) "
                 + "DELETE FROM carts c USING due WHERE c.id = due.id", max);
     }

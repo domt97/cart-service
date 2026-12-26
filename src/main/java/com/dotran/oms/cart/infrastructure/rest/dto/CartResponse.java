@@ -1,5 +1,6 @@
 package com.dotran.oms.cart.infrastructure.rest.dto;
 
+import com.dotran.oms.cart.domain.model.CartStatus;
 import com.dotran.oms.cart.domain.model.LineFlag;
 import com.dotran.oms.cart.domain.model.StoreFlag;
 
@@ -10,7 +11,7 @@ import java.util.Set;
 import java.util.UUID;
 
 /** The cart page: the short form and the items by store. Its fields are explained in oms-workspace {@code integration.md}. */
-public record CartResponse(UUID customerId, UUID cartId, Long version, int itemCount, int lineCount, List<Store> stores,
+public record CartResponse(UUID customerId, UUID cartId, CartStatus status, Long version, int itemCount, int lineCount, List<Store> stores,
                            BigDecimal total, String currency, boolean checkoutBlocked, ClosedCart closedCart) {
 
     public record Store(UUID merchantId, UUID storeId, String storeName, Set<StoreFlag> flags, boolean blocked,

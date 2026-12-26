@@ -14,7 +14,8 @@ import java.util.UUID;
 
 /**
  * A customer's live cart (BR-CRT-01, 02, 07). Each method changes the lines and answers the change, or empty when nothing
- * changed; every change raises the version by one.
+ * changed; every change raises the version by one. While an order is being placed from it each method refuses before it looks at
+ * anything else, also when it would change nothing (BR-CRT-04).
  */
 @Getter
 public class Cart {
@@ -24,19 +25,21 @@ public class Cart {
 
     private final CartId id;
     private final CustomerId customerId;
+    private final CartStatus status;
     private long version;
     /** In the order they were added. */
     private final List<CartLine> lines;
 
-    public Cart(CartId id, CustomerId customerId, long version, List<CartLine> lines) {
+    public Cart(CartId id, CustomerId customerId, CartStatus status, long version, List<CartLine> lines) {
         this.id = id;
         this.customerId = customerId;
+        this.status = status;
         this.version = version;
         this.lines = new ArrayList<>(lines);
     }
 
     public static Cart empty(CustomerId customerId) {
-        return new Cart(CartId.newCartId(), customerId, 0, List.of());
+        return new Cart(CartId.newCartId(), customerId, CartStatus.ACTIVE, 0, List.of());
     }
 
     public List<CartLine> getLines() {
@@ -50,6 +53,7 @@ public class Cart {
      * @throws CartRefusedException for a line or a store too many (BR-CRT-07); nothing is changed then
      */
     public Optional<CartChange> add(Item item, Quantity quantity, ItemSnapshot snapshot) {
+        checkNotBeingOrdered();
         Optional<CartLine> existing = lineOf(item);
         if (existing.isEmpty()) {
             checkRoomFor(item.storeId());
@@ -64,12 +68,14 @@ public class Cart {
 
     /** @throws CartRefusedException when the cart has no such line */
     public Optional<CartChange> setQuantity(UUID lineId, Quantity quantity) {
+        checkNotBeingOrdered();
         CartLine old = line(lineId).orElseThrow(() -> new CartRefusedException(Refusal.LINE_NOT_FOUND));
         return replace(old, new CartLine(old.id(), old.item(), quantity, old.snapshot()));
     }
 
     /** Nothing when the line has gone already. */
     public Optional<CartChange> remove(UUID lineId) {
+        checkNotBeingOrdered();
         return lines.removeIf(line -> line.id().equals(lineId))
                 ? changed(new CartChange.LineRemoved(lineId)) : Optional.empty();
     }
@@ -80,6 +86,7 @@ public class Cart {
      * @throws CartRefusedException when this is another cart or version, so no line is removed that the page did not show
      */
     public Optional<CartChange> clear(CartId shown, long shownVersion) {
+        checkNotBeingOrdered();
         if (lines.isEmpty()) {
             return Optional.empty();
         }
@@ -97,6 +104,12 @@ public class Cart {
     /** The line with this item's store and code. */
     public Optional<CartLine> lineOf(Item item) {
         return lines.stream().filter(line -> line.item().hasCodeOf(item)).findFirst();
+    }
+
+    private void checkNotBeingOrdered() {
+        if (status == CartStatus.CHECKING_OUT) {
+            throw new CartRefusedException(Refusal.CHECKOUT_IN_PROGRESS);
+        }
     }
 
     private void checkRoomFor(StoreId store) {

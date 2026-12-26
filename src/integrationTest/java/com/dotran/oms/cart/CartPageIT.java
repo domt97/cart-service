@@ -142,4 +142,30 @@ class CartPageIT extends PostgresIT {
         assertThat(lan.page().<Object>get("closedCart")).isNotNull();
         assertThat(customer().page().<Object>get("closedCart")).isNull();
     }
+
+    @Test
+    @DisplayName("a cart being ordered is shown as such, also after 7 days, and nothing is written; after the order nothing tells of 7 days")
+    void beingOrdered() {
+        lan.add(tea, 2);
+        assertThat(lan.page().<String>get("status")).isEqualTo("ACTIVE");
+        age("200 hours");
+        startOrdering(lan);
+        String before = carts();
+        Answer page = lan.page();
+        assertThat(page.<String>get("status")).isEqualTo("CHECKING_OUT");
+        assertThat(page.counts()).isEqualTo("1/2/1");
+        assertThat(page.<List<?>>get("stores")).hasSize(1);
+        assertThat(carts()).isEqualTo(before);
+
+        jdbc.update("INSERT INTO carts SELECT gen_random_uuid(), customer_id, 'ABANDONED', 1, now() - interval '300 hours', now(), "
+                + "now() - interval '132 hours' FROM carts");
+        jdbc.update("INSERT INTO cart_lines SELECT gen_random_uuid(), (SELECT id FROM carts WHERE status = 'ABANDONED'), merchant_id, "
+                + "store_id, product_id, sku, quantity, store_name, product_name, sku_name, thumbnail_url, price, currency, added_at, "
+                + "updated_at FROM cart_lines");
+        jdbc.update("UPDATE carts SET status = 'CHECKED_OUT', closed_at = now() WHERE status = 'CHECKING_OUT'");
+        Answer after = lan.page();
+        assertThat(after.counts()).isEqualTo("null/0/0");
+        assertThat(after.<Object>get("status")).isNull();
+        assertThat(after.<Object>get("closedCart")).as("the newest closed cart was ordered").isNull();
+    }
 }

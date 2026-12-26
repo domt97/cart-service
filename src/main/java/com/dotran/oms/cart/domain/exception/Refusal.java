@@ -15,6 +15,8 @@ public enum Refusal {
     IDEMPOTENCY_KEY_REUSED,
     /** The cart is not the one the page shows; nothing was removed. */
     CART_CHANGED,
+    /** An order is being placed from this cart (BR-CRT-04); nothing was written. */
+    CHECKOUT_IN_PROGRESS,
     /** stores-service could not say whether the item exists; nothing was written. */
     STORE_UNAVAILABLE,
     /** Another write won twice in a row, or the database is busy: repeating the call is safe. */
