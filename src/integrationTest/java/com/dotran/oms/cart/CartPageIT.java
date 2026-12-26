@@ -168,4 +168,25 @@ class CartPageIT extends PostgresIT {
         assertThat(after.<Object>get("status")).isNull();
         assertThat(after.<Object>get("closedCart")).as("the newest closed cart was ordered").isNull();
     }
+
+    @Test
+    @DisplayName("the digest: the same for the same page, another after a new price or a change, none while a price is not known")
+    void pricesDigest() {
+        String line = lan.add(tea, 2).get("line.lineId");
+        String first = lan.page().get("pricesDigest");
+        assertThat(first).isNotBlank();
+        assertThat(lan.page().<String>get("pricesDigest")).isEqualTo(first);
+        OTHERS.sell(tea, "125000");
+        String dearer = lan.page().get("pricesDigest");
+        assertThat(dearer).isNotEqualTo(first);
+        lan.set(line, 2, "\"no sugar\"");
+        assertThat(lan.page().<String>get("pricesDigest")).as("a note raises the version").isNotEqualTo(dearer);
+        OTHERS.sell(tea, "-1");
+        Answer broken = lan.page();
+        assertThat(broken.<List<String>>get("stores[0].lines[0].flags")).containsExactly("PRICE_INVALID");
+        assertThat(broken.<Boolean>get("checkoutBlocked")).isTrue();
+        assertThat(broken.<Object>get("pricesDigest")).isNull();
+        OTHERS.storesDown(true);
+        assertThat(lan.page().<Object>get("pricesDigest")).isNull();
+    }
 }

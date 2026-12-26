@@ -21,6 +21,8 @@ import com.dotran.oms.cart.domain.model.CartLine;
 import com.dotran.oms.cart.domain.model.CartPage;
 import com.dotran.oms.cart.domain.model.CartStatus;
 import com.dotran.oms.cart.domain.model.Item;
+import com.dotran.oms.cart.domain.model.Note;
+import com.dotran.oms.cart.domain.model.NoteChange;
 import com.dotran.oms.cart.domain.model.Quantity;
 import com.dotran.oms.cart.domain.model.StockFacts;
 import com.dotran.oms.cart.domain.model.StoreFacts;
@@ -59,6 +61,7 @@ import static com.dotran.oms.cart.support.TestItems.priced;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -89,7 +92,7 @@ class CartControllerSliceTest {
     private static final UUID KEY = UUID.randomUUID();
     private static final CartId CART = CartId.newCartId();
     private static final CartSummary SUMMARY = new CartSummary(LAN, CART, 7L, 101, 2);
-    private static final CartLine LINE = new CartLine(UUID.randomUUID(), TEA, new Quantity(99), priced("1"));
+    private static final CartLine LINE = new CartLine(UUID.randomUUID(), TEA, new Quantity(99), priced("1"), null);
     private static final String SHORT_FORM = "\"customerId\":\"" + LAN_ID + "\",\"cartId\":\"" + CART.getValue()
             + "\",\"version\":7,\"itemCount\":101,\"lineCount\":2";
     private static final String WITH_LINE = "{" + SHORT_FORM + ",\"line\":{\"lineId\":\"" + LINE.id()
@@ -142,19 +145,19 @@ class CartControllerSliceTest {
     @Test
     @DisplayName("the page: every field of the contract, amounts as plain numbers, flags as codes")
     void page() throws Exception {
-        CartLine line = new CartLine(LINE.id(), TEA, new Quantity(2), priced("120000.50"));
+        CartLine line = new CartLine(LINE.id(), TEA, new Quantity(2), priced("120000.50"), new Note("no sugar"));
         CartFacts facts = new CartFacts(Map.of(TEA.storeId(), new StoreFacts(true, "Shop now", "ACTIVE", "VND", false, List.of(),
                 Map.of("TEA", new StoreFacts.SkuFacts(true, TEA.productId().getValue(), "Tea", null, null, new BigDecimal("1E+5"),
                         "VND", "ACTIVE", "ACTIVE")))),
                 Map.of(TEA.storeId(), Map.of("TEA", new StockFacts(true, TEA.productId().getValue(), true, 1))));
-        when(getCart.get(LAN)).thenReturn(new CartView(SUMMARY, CartStatus.CHECKING_OUT, CartPage.of(List.of(line), facts), null));
+        when(getCart.get(LAN)).thenReturn(new CartView(SUMMARY, CartStatus.CHECKING_OUT, CartPage.of(List.of(line), facts), "digest", null));
         String body = mvc.perform(get(ME).with(token(LAN_ID))).andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(content().json(("{" + SHORT_FORM + """
-                        ,"status":"CHECKING_OUT","total":200000,"currency":"VND","checkoutBlocked":true,"closedCart":null,"stores":[{"merchantId":"%s",
+                        ,"status":"CHECKING_OUT","total":200000,"currency":"VND","checkoutBlocked":true,"pricesDigest":"digest","closedCart":null,"stores":[{"merchantId":"%s",
                         "storeId":"%s","storeName":"Shop now","flags":["STORE_CLOSED"],"blocked":true,"currency":"VND",
                         "subtotal":200000,"lines":[{"lineId":"%s","productId":"%s","sku":"TEA","productName":"Tea","skuName":null,
-                        "thumbnailUrl":null,"quantity":2,"price":100000,"currency":"VND","lineTotal":200000,
+                        "thumbnailUrl":null,"quantity":2,"note":"no sugar","price":100000,"currency":"VND","lineTotal":200000,
                         "priceWhenAdded":120000.5,"availableQuantity":1,"flags":["INSUFFICIENT_STOCK","PRICE_CHANGED"],
                         "blocked":true}]}]}""").formatted(TEA.merchantId().getValue(), TEA.storeId().getValue(), LINE.id(),
                         TEA.productId().getValue()), true)).andReturn().getResponse().getContentAsString();
@@ -164,11 +167,11 @@ class CartControllerSliceTest {
     @Test
     @DisplayName("no cart, closed after 7 days")
     void closedCart() throws Exception {
-        when(getCart.get(LAN)).thenReturn(new CartView(CartSummary.none(LAN), null, CartPage.of(List.of(), CartFacts.UNKNOWN),
+        when(getCart.get(LAN)).thenReturn(new CartView(CartSummary.none(LAN), null, CartPage.of(List.of(), CartFacts.UNKNOWN), null,
                 new ClosedCart(CART, Instant.parse("2026-12-25T09:00:00Z"), 3)));
         mvc.perform(get(ME).with(token(LAN_ID))).andExpect(status().isOk()).andExpect(content().json("""
                 {"customerId":"%s","cartId":null,"status":null,"version":null,"itemCount":0,"lineCount":0,"stores":[],"total":null,"currency":null,
-                 "checkoutBlocked":false,"closedCart":{"cartId":"%s","closedAt":"2026-12-25T09:00:00Z","itemCount":3}}
+                 "checkoutBlocked":false,"pricesDigest":null,"closedCart":{"cartId":"%s","closedAt":"2026-12-25T09:00:00Z","itemCount":3}}
                 """.formatted(LAN_ID, CART.getValue()), true));
     }
 
@@ -200,7 +203,7 @@ class CartControllerSliceTest {
     @DisplayName("set, remove (no content type needed) and clear")
     void others() throws Exception {
         String line = ME + "/lines/" + LINE.id();
-        when(setQuantity.set(new SetQuantityCmd(LAN, LAN, LINE.id(), new Quantity(99)))).thenReturn(new ChangedLine(SUMMARY, LINE));
+        when(setQuantity.set(new SetQuantityCmd(LAN, LAN, LINE.id(), new Quantity(99), NoteChange.KEEP))).thenReturn(new ChangedLine(SUMMARY, LINE));
         mvc.perform(json(put(line), "{\"quantity\":99}")).andExpect(content().json(WITH_LINE, true));
         when(removeLine.remove(new RemoveLineCmd(LAN, LAN, LINE.id()))).thenReturn(SUMMARY);
         mvc.perform(as(delete(line))).andExpect(status().isOk()).andExpect(content().json("{" + SHORT_FORM + "}", true));
@@ -215,6 +218,35 @@ class CartControllerSliceTest {
     void wrongQuantity(String quantity) throws Exception {
         invalid(add(addBody(quantity)), 1);
         invalid(json(put(ME + "/lines/" + LINE.id()), "{\"quantity\":" + quantity + "}"), 1);
+    }
+
+    @Test
+    @DisplayName("a note: absent keeps it, null and blank remove it, also 101 blanks; else the text as typed")
+    void note() throws Exception {
+        when(setQuantity.set(any())).thenReturn(new ChangedLine(SUMMARY, LINE));
+        String emoji = "\uD83C\uDF75".repeat(100);
+        Map<String, NoteChange> bodies = Map.of("", NoteChange.KEEP, ",\"note\":null", NoteChange.to(null),
+                ",\"note\":\"\"", NoteChange.to(null), ",\"note\":\"" + " ".repeat(101) + "\"", NoteChange.to(null),
+                ",\"note\":\" no sugar \"", NoteChange.to(new Note(" no sugar ")),
+                ",\"note\":\"" + emoji + "\"", NoteChange.to(new Note(emoji)));
+        for (Map.Entry<String, NoteChange> each : bodies.entrySet()) {
+            clearInvocations(setQuantity);
+            mvc.perform(json(put(ME + "/lines/" + LINE.id()), "{\"quantity\":2" + each.getKey() + "}")).andExpect(status().isOk());
+            verify(setQuantity).set(new SetQuantityCmd(LAN, LAN, LINE.id(), new Quantity(2), each.getValue()));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1", "true", "[]", "{}", "\"A\\u0000\"", "\"\\ud83c\""})
+    @DisplayName("a note that is not a text, or cannot be saved: 400")
+    void wrongNote(String note) throws Exception {
+        invalid(json(put(ME + "/lines/" + LINE.id()), "{\"quantity\":1,\"note\":" + note + "}"), 1);
+    }
+
+    @Test
+    @DisplayName("a note of 101 characters: 400, together with the other wrong fields")
+    void longNote() throws Exception {
+        invalid(json(put(ME + "/lines/" + LINE.id()), "{\"quantity\":0,\"note\":\"" + "x".repeat(101) + "\"}"), 2);
     }
 
     @ParameterizedTest

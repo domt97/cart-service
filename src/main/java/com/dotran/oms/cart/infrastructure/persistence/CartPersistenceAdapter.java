@@ -10,6 +10,7 @@ import com.dotran.oms.cart.domain.model.CartLine;
 import com.dotran.oms.cart.domain.model.CartStatus;
 import com.dotran.oms.cart.domain.model.Item;
 import com.dotran.oms.cart.domain.model.ItemSnapshot;
+import com.dotran.oms.cart.domain.model.Note;
 import com.dotran.oms.cart.domain.model.Quantity;
 import com.dotran.oms.cart.domain.model.SkuCode;
 import com.dotran.oms.cart.infrastructure.metrics.CartMetrics;
@@ -47,7 +48,7 @@ public class CartPersistenceAdapter implements CartRepository {
     /** By the 7 days. An ordered cart is closed at another time (V2). */
     static final String CLOSED = "status = 'ABANDONED', closed_at = c.last_activity_at + " + LIFETIME;
     private static final String LINE_COLUMNS = "l.id AS line_id, l.merchant_id, l.store_id, l.product_id, l.sku, l.quantity, "
-            + "l.store_name, l.product_name, l.sku_name, l.thumbnail_url, l.price, l.currency";
+            + "l.store_name, l.product_name, l.sku_name, l.thumbnail_url, l.price, l.currency, l.note";
     private static final String LINE_ORDER = " ORDER BY l.added_at, l.id";
 
     private final JdbcTemplate jdbc;
@@ -173,6 +174,7 @@ public class CartPersistenceAdapter implements CartRepository {
     private int insert(UUID cartId, CartLine line) {
         Item item = line.item();
         ItemSnapshot shown = line.snapshot();
+        // Without the note: a new line never has one (Cart.add).
         // clock_timestamp(): adds that waited for each other keep the order in which they got the cart.
         return jdbc.update("INSERT INTO cart_lines (id, cart_id, merchant_id, store_id, product_id, sku, quantity, store_name, "
                         + "product_name, sku_name, thumbnail_url, price, currency, added_at, updated_at) "
@@ -185,11 +187,11 @@ public class CartPersistenceAdapter implements CartRepository {
     private int update(UUID cartId, CartLine line) {
         ItemSnapshot shown = line.snapshot();
         return jdbc.update("UPDATE cart_lines SET merchant_id = ?, product_id = ?, quantity = ?, store_name = ?, product_name = ?, "
-                        + "sku_name = ?, thumbnail_url = ?, price = ?, currency = ?, updated_at = clock_timestamp() "
+                        + "sku_name = ?, thumbnail_url = ?, price = ?, currency = ?, note = ?, updated_at = clock_timestamp() "
                         + "WHERE id = ? AND cart_id = ?",
                 line.item().merchantId().getValue(), line.item().productId().getValue(), line.quantity().value(),
                 shown.storeName(), shown.productName(), shown.skuName(), shown.thumbnailUrl(), shown.price(), shown.currency(),
-                line.id(), cartId);
+                line.note() == null ? null : line.note().value(), line.id(), cartId);
     }
 
     private static Head head(ResultSet row) throws SQLException {
@@ -197,12 +199,14 @@ public class CartPersistenceAdapter implements CartRepository {
     }
 
     private static CartLine line(ResultSet row) throws SQLException {
+        String note = row.getString("note");
         return new CartLine(uuid(row, "line_id"),
                 new Item(MerchantId.of(uuid(row, "merchant_id")), StoreId.of(uuid(row, "store_id")),
                         ProductId.of(uuid(row, "product_id")), new SkuCode(row.getString("sku"))),
                 new Quantity(row.getInt("quantity")),
                 new ItemSnapshot(row.getString("store_name"), row.getString("product_name"), row.getString("sku_name"),
-                        row.getString("thumbnail_url"), row.getBigDecimal("price"), row.getString("currency")));
+                        row.getString("thumbnail_url"), row.getBigDecimal("price"), row.getString("currency")),
+                note == null ? null : new Note(note));
     }
 
     private static UUID uuid(ResultSet row, String column) throws SQLException {

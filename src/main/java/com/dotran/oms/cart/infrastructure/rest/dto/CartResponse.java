@@ -12,7 +12,8 @@ import java.util.UUID;
 
 /** The cart page: the short form and the items by store. Its fields are explained in oms-workspace {@code integration.md}. */
 public record CartResponse(UUID customerId, UUID cartId, CartStatus status, Long version, int itemCount, int lineCount, List<Store> stores,
-                           BigDecimal total, String currency, boolean checkoutBlocked, ClosedCart closedCart) {
+                           BigDecimal total, String currency, boolean checkoutBlocked, String pricesDigest,
+                           ClosedCart closedCart) {
 
     public record Store(UUID merchantId, UUID storeId, String storeName, Set<StoreFlag> flags, boolean blocked,
                         String currency, BigDecimal subtotal, List<Line> lines) {
@@ -24,7 +25,7 @@ public record CartResponse(UUID customerId, UUID cartId, CartStatus status, Long
     }
 
     public record Line(UUID lineId, UUID productId, String sku, String productName, String skuName, String thumbnailUrl,
-                       int quantity, BigDecimal price, String currency, BigDecimal lineTotal, BigDecimal priceWhenAdded,
+                       int quantity, String note, BigDecimal price, String currency, BigDecimal lineTotal, BigDecimal priceWhenAdded,
                        Integer availableQuantity, Set<LineFlag> flags, boolean blocked) {
 
         @Override

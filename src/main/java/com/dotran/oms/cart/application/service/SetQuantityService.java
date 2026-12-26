@@ -11,7 +11,10 @@ import com.dotran.oms.core.annotation.UseCase;
 import lombok.RequiredArgsConstructor;
 
 
-/** Sets the value, so of two devices the last one wins and a repeat changes nothing. */
+/**
+ * Sets the quantity, and the note when the call has one, in one step. It sets values, so of two devices the last one wins and
+ * a repeat changes nothing.
+ */
 @UseCase
 @RequiredArgsConstructor
 public class SetQuantityService implements SetQuantityUseCase {
@@ -25,7 +28,7 @@ public class SetQuantityService implements SetQuantityUseCase {
         // Without a live cart thrown after the commit: an overdue one stays closed. A live cart's own refusal has written nothing.
         return transactions.write(() -> carts.lockLive(cmd.customerId())
                         .map(cart -> {
-                            cart.setQuantity(cmd.lineId(), cmd.quantity()).ifPresent(change -> carts.save(cart, change));
+                            cart.setQuantity(cmd.lineId(), cmd.quantity(), cmd.note()).ifPresent(change -> carts.save(cart, change));
                             return new ChangedLine(CartSummary.of(cart), cart.line(cmd.lineId()).orElseThrow());
                         }))
                 .orElseThrow(() -> new CartRefusedException(Refusal.LINE_NOT_FOUND));

@@ -92,7 +92,8 @@ public class CartController {
     }
 
     @PutMapping("/lines/{lineId}")
-    @Operation(summary = "Set the quantity of a line", description = "404 LINE_NOT_FOUND; 409 CHECKOUT_IN_PROGRESS or SIGNED_IN_USER_CHANGED")
+    @Operation(summary = "Set the quantity of a line, and its note", description = "Without note it stays as it is; null or blank "
+            + "removes it. 404 LINE_NOT_FOUND; 409 CHECKOUT_IN_PROGRESS or SIGNED_IN_USER_CHANGED")
     public ChangedLineResponse setQuantity(@CurrentCustomer CustomerId customerId,
                                            @RequestHeader(name = EXPECTED_USER, required = false) String expectedUser,
                                            @PathVariable String lineId, @RequestBody SetQuantityRequest request) {

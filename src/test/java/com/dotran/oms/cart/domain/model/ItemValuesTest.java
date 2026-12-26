@@ -41,6 +41,18 @@ class ItemValuesTest {
     }
 
     @Test
+    @DisplayName("a note: 1 to 100 characters, kept as typed, never printed")
+    void note() {
+        assertThat(new Note("\uD83C\uDF75".repeat(100)).value()).hasSize(200);
+        assertThat(new Note(" two\nlines ").value()).isEqualTo(" two\nlines ");
+        assertThat(new Note("my number")).hasToString("Note[redacted]");
+        for (String wrong : new String[]{null, "", " \n", "a".repeat(101), "A\u0000B", "\uD83C"}) {
+            assertThatThrownBy(() -> new Note(wrong)).isInstanceOf(InvalidFieldException.class)
+                    .hasMessage("note must be a text of at most 100 characters");
+        }
+    }
+
+    @Test
     @DisplayName("120000 and 120000.00 are the same price; an incomplete item is none")
     void snapshot() {
         assertThat(priced("120000")).isEqualTo(priced("120000.00")).isNotEqualTo(priced("120000.01"));

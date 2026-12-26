@@ -9,6 +9,8 @@ import com.dotran.oms.cart.application.dto.ChangedLine;
 import com.dotran.oms.cart.domain.exception.InvalidFieldException;
 import com.dotran.oms.cart.domain.model.CartLine;
 import com.dotran.oms.cart.domain.model.Item;
+import com.dotran.oms.cart.domain.model.Note;
+import com.dotran.oms.cart.domain.model.NoteChange;
 import com.dotran.oms.cart.domain.model.Quantity;
 import com.dotran.oms.cart.domain.model.SkuCode;
 import com.dotran.oms.cart.infrastructure.rest.dto.AddLineRequest;
@@ -57,8 +59,9 @@ public class CartRestMapper {
         CustomerId expected = check(errors, () -> expectedUser(expectedUser));
         UUID line = check(errors, () -> uuid("lineId", lineId));
         Quantity quantity = check(errors, () -> quantity(request.quantity()));
+        NoteChange note = check(errors, () -> note(request.note()));
         refuseIfAny(errors);
-        return new SetQuantityCmd(customerId, expected, line, quantity);
+        return new SetQuantityCmd(customerId, expected, line, quantity, note);
     }
 
     public static RemoveLineCmd toCommand(CustomerId customerId, String expectedUser, String lineId) {
@@ -113,6 +116,17 @@ public class CartRestMapper {
     /** Only a whole JSON number, and its range before it is narrowed: 4294967297 is not 1. */
     private static Quantity quantity(JsonNode node) {
         return new Quantity(node != null && node.isIntegralNumber() && node.canConvertToInt() ? node.intValue() : 0);
+    }
+
+    /** Absent keeps the note, null or blank removes it, whatever its length. */
+    private static NoteChange note(JsonNode node) {
+        if (node == null) {
+            return NoteChange.KEEP;
+        }
+        if (node.isNull() || node.isTextual() && node.textValue().isBlank()) {
+            return NoteChange.to(null);
+        }
+        return NoteChange.to(new Note(node.textValue())); // null for anything that is not a text
     }
 
     private static Long version(JsonNode node) {

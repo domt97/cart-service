@@ -14,6 +14,7 @@ import com.dotran.oms.cart.domain.model.Cart;
 import com.dotran.oms.cart.domain.model.CartFacts;
 import com.dotran.oms.cart.domain.model.CartLine;
 import com.dotran.oms.cart.domain.model.CartPage;
+import com.dotran.oms.cart.domain.model.PricesDigest;
 import com.dotran.oms.cart.domain.model.SkuCode;
 import com.dotran.oms.core.annotation.UseCase;
 import com.dotran.oms.core.domain.id.CustomerId;
@@ -51,8 +52,10 @@ public class GetCartService implements GetCartUseCase {
         Stored stored = transactions.write(() -> open(customerId));
         List<CartLine> lines = stored.live().map(Cart::getLines).orElse(List.of());
         CartFacts facts = lines.isEmpty() ? CartFacts.UNKNOWN : client.cartFactsOf(itemsOf(lines), TIME_FOR_FACTS);
+        CartPage page = CartPage.of(lines, facts);
         return new CartView(stored.live().map(CartSummary::of).orElseGet(() -> CartSummary.none(customerId)),
-                stored.live().map(Cart::getStatus).orElse(null), CartPage.of(lines, facts), stored.closed().orElse(null));
+                stored.live().map(Cart::getStatus).orElse(null), page,
+                stored.live().map(cart -> PricesDigest.of(cart, page)).orElse(null), stored.closed().orElse(null));
     }
 
     private Stored open(CustomerId customerId) {

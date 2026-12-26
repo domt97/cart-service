@@ -5,6 +5,7 @@ import com.dotran.oms.cart.application.dto.CartView;
 import com.dotran.oms.cart.application.dto.ClosedCart;
 import com.dotran.oms.cart.domain.model.CartPage;
 import com.dotran.oms.cart.domain.model.ItemSnapshot;
+import com.dotran.oms.cart.domain.model.Note;
 import com.dotran.oms.cart.infrastructure.rest.dto.CartResponse;
 import lombok.experimental.UtilityClass;
 
@@ -20,7 +21,7 @@ public class CartPageMapper {
         List<CartResponse.Store> stores = page.stores().stream().map(CartPageMapper::store).toList();
         return new CartResponse(cart.customerId().getValue(), cart.cartId() == null ? null : cart.cartId().getValue(),
                 view.status(), cart.version(), cart.itemCount(), cart.lineCount(), stores, plain(page.total()), page.currency(),
-                page.checkoutBlocked(), closed(view.closedCart()));
+                page.checkoutBlocked(), view.pricesDigest(), closed(view.closedCart()));
     }
 
     private static CartResponse.Store store(CartPage.Store store) {
@@ -32,8 +33,12 @@ public class CartPageMapper {
         ItemSnapshot shown = line.shown();
         return new CartResponse.Line(line.saved().id(), line.saved().item().productId().getValue(),
                 line.saved().item().sku().value(), shown.productName(), shown.skuName(), shown.thumbnailUrl(),
-                line.saved().quantity().value(), plain(shown.price()), shown.currency(), plain(line.total()),
+                line.saved().quantity().value(), text(line.saved().note()), plain(shown.price()), shown.currency(), plain(line.total()),
                 plain(line.saved().snapshot().price()), line.availableQuantity(), line.flags(), line.blocked());
+    }
+
+    private static String text(Note note) {
+        return note == null ? null : note.value();
     }
 
     private static CartResponse.ClosedCart closed(ClosedCart cart) {
