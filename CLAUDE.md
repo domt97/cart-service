@@ -182,6 +182,8 @@ Branch **from `develop`** (`feature/…`, `fix/…`), PR **into `develop`**. Nev
   Packages (ADR 0005). Never merge an `-rc` pin (`core-pin` check).
 - `SPRING_PROFILES_ACTIVE=localdev ./gradlew bootRun`: the local Postgres (database `cart`) and Keycloak of the
   `development` repo; Swagger at `http://localhost:8108/swagger-ui.html`, health at `http://localhost:9108/actuator/health`.
+- In Docker: `Dockerfile` copies the jar that `./gradlew bootJar` built; `development`'s `docker/apps.sh up` builds and starts it with the other services
+  (its `docs/local-apps.md`). A setting with a `localhost` default needs its container address in that repo's `docker-compose.apps.yml`.
 - Elsewhere `OMS_SECURITY_ISSUER_URI` and `OMS_SECURITY_JWK_SET_URI` are required (no default), and `DB_URL` (with
   `currentSchema=cart`), `DB_USER`, `DB_PASSWORD`,
   `STORES_SERVICE_URL`, `INVENTORY_SERVICE_URL`, `OMS_SERVICE_TOKEN_URI`, `CART_SERVICE_CLIENT_SECRET`. A missing one stops the start and is named.
