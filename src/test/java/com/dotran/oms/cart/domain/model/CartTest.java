@@ -81,16 +81,39 @@ class CartTest {
     }
 
     @Test
-    @DisplayName("a code that moved to another product: the line takes the product and only the new quantity")
+    @DisplayName("a code that moved to another product: the line takes the product and only the new quantity, without the note")
     void movedCode() {
         Item tea = item(store, "A1");
         cart.add(tea, q(5), SHOWN);
+        cart.setQuantity(cart.getLines().get(0).id(), q(5), NoteChange.to(new Note("green, please")));
         Item coffee = new Item(tea.merchantId(), store, ProductId.newProductId(), tea.sku());
         cart.add(coffee, q(1), SHOWN);
         assertThat(cart.getLines()).singleElement().satisfies(line -> {
             assertThat(line.item()).isEqualTo(coffee);
+            assertThat(line.note()).as("it was about the tea").isNull();
             assertThat(line.quantity()).isEqualTo(q(1));
         });
+    }
+
+    @Test
+    @DisplayName("a note is set, kept, changed and removed, each with one new version; the same note changes nothing")
+    void notes() {
+        Item tea = item(store, "TEA");
+        cart.add(tea, q(1), SHOWN);
+        UUID id = cart.getLines().get(0).id();
+        Note fresh = new Note("only fresh ones");
+        assertThat(cart.setQuantity(id, q(3), NoteChange.to(fresh))).isPresent();
+        assertThat(cart.getVersion()).as("quantity and note together").isEqualTo(2);
+        assertThat(cart.setQuantity(id, q(3), NoteChange.KEEP)).isEmpty();
+        assertThat(cart.setQuantity(id, q(3), NoteChange.to(new Note("only fresh ones")))).isEmpty();
+        cart.setQuantity(id, q(4), NoteChange.KEEP);
+        cart.add(tea, q(1), priced("125000"));
+        assertThat(cart.getLines().get(0).note()).as("a new quantity and an add keep it").isEqualTo(fresh);
+        assertThat(cart.getVersion()).isEqualTo(4);
+        assertThat(cart.setQuantity(id, q(5), NoteChange.to(null))).isPresent();
+        assertThat(cart.getLines().get(0).note()).isNull();
+        assertThat(cart.setQuantity(id, q(5), NoteChange.to(null))).isEmpty();
+        assertThat(cart.getVersion()).isEqualTo(5);
     }
 
     @Test
@@ -124,23 +147,23 @@ class CartTest {
     void noChange() {
         cart.add(item(store, "TEA"), q(2), SHOWN);
         UUID id = cart.getLines().get(0).id();
-        assertThat(cart.setQuantity(id, q(2))).isEmpty();
-        assertThat(cart.setQuantity(id, q(7))).isPresent();
+        assertThat(cart.setQuantity(id, q(2), NoteChange.KEEP)).isEmpty();
+        assertThat(cart.setQuantity(id, q(7), NoteChange.KEEP)).isPresent();
         assertThat(cart.remove(UUID.randomUUID())).isEmpty();
         assertThat(cart.remove(id)).contains(new CartChange.LineRemoved(id));
         assertThat(cart.remove(id)).isEmpty();
         assertThat(cart.getVersion()).isEqualTo(3);
-        refused(Refusal.LINE_NOT_FOUND, () -> cart.setQuantity(id, q(1)));
+        refused(Refusal.LINE_NOT_FOUND, () -> cart.setQuantity(id, q(1), NoteChange.KEEP));
     }
 
     @Test
     @DisplayName("while an order is being placed every change is refused, before anything else is looked at")
     void beingOrdered() {
         Item tea = item(store, "TEA");
-        CartLine line = new CartLine(UUID.randomUUID(), tea, q(2), SHOWN);
+        CartLine line = new CartLine(UUID.randomUUID(), tea, q(2), SHOWN, null);
         Cart ordered = new Cart(CartId.newCartId(), cart.getCustomerId(), CartStatus.CHECKING_OUT, 7, List.of(line));
         for (ThrowingCallable call : List.<ThrowingCallable>of(() -> ordered.add(tea, q(1), SHOWN),
-                () -> ordered.setQuantity(line.id(), q(2)), () -> ordered.setQuantity(UUID.randomUUID(), q(1)),
+                () -> ordered.setQuantity(line.id(), q(2), NoteChange.KEEP), () -> ordered.setQuantity(UUID.randomUUID(), q(1), NoteChange.KEEP),
                 () -> ordered.remove(line.id()), () -> ordered.remove(UUID.randomUUID()),
                 () -> ordered.clear(ordered.getId(), 7), () -> ordered.clear(CartId.newCartId(), 1))) {
             refused(Refusal.CHECKOUT_IN_PROGRESS, call);

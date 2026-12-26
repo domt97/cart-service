@@ -49,6 +49,12 @@ public final class CartClient {
                 .PUT(HttpRequest.BodyPublishers.ofString("{\"quantity\":" + quantity + "}")));
     }
 
+    /** @param note as JSON */
+    public Answer set(String lineId, int quantity, String note) {
+        return send(request("/lines/" + lineId).header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString("{\"quantity\":" + quantity + ",\"note\":" + note + "}")));
+    }
+
     public Answer remove(String lineId) {
         return send(request("/lines/" + lineId).DELETE());
     }

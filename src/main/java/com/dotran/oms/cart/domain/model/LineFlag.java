@@ -15,7 +15,9 @@ public enum LineFlag {
     NOT_ORDERABLE(true),
     INSUFFICIENT_STOCK(true),
     PRICE_CHANGED(false),
-    /** stores-service did not say, or the item has no usable price. */
+    /** stores-service answered, but the price, the currency or a text cannot be used: waiting does not help (BR-CRT-08). */
+    PRICE_INVALID(true),
+    /** stores-service did not say. */
     PRICE_UNKNOWN(false),
     /** inventory-service did not say. */
     STOCK_UNKNOWN(false);

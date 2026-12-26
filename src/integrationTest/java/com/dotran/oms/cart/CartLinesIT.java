@@ -197,6 +197,24 @@ class CartLinesIT extends PostgresIT {
     }
 
     @Test
+    @DisplayName("a note is stored and shown as typed, 100 emoji too; it stays with a new quantity and an add, and null removes it")
+    void note() {
+        String line = lan.add(tea, 2).get("line.lineId");
+        lan.add(milk, 1);
+        String emoji = "\uD83C\uDF75".repeat(100);
+        assertThat(lan.set(line, 2, "\"" + emoji + "\"").counts()).isEqualTo("3/3/2");
+        assertThat(lan.set(line, 3).counts()).isEqualTo("4/4/2");
+        assertThat(lan.add(tea, 1).counts()).isEqualTo("5/5/2");
+        Answer page = lan.page();
+        assertThat(page.<String>get("stores[0].lines[0].note")).isEqualTo(emoji);
+        assertThat(page.<Object>get("stores[0].lines[1].note")).isNull();
+        refused(lan.set(line, 9, "\"" + "x".repeat(101) + "\""), 400, "VALIDATION_FAILED");
+        assertThat(lan.set(line, 4, "null").counts()).isEqualTo("6/5/2");
+        assertThat(lan.page().<Object>get("stores[0].lines[0].note")).isNull();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM cart_lines WHERE note IS NOT NULL", Integer.class)).isZero();
+    }
+
+    @Test
     @DisplayName("while the cart is being ordered every change is 409 and writes nothing, also after 7 days; the repeat of an add is answered")
     void beingOrdered() {
         UUID key = UUID.randomUUID();

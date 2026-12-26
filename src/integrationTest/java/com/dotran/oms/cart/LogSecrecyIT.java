@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class LogSecrecyIT extends PostgresIT {
 
     @Test
-    @DisplayName("no SKU, product, photo, store name, key, token or secret, in good and in bad calls")
+    @DisplayName("no SKU, product, photo, note, store name, key, token or secret, in good and in bad calls")
     void nothingOfTheCart(CapturedOutput output) {
         CartClient lan = customer();
         TestItem tea = OTHERS.sell(TestItem.of("ZQSKU"), "987654");
@@ -29,7 +29,9 @@ class LogSecrecyIT extends PostgresIT {
         String line = lan.add(tea, 2, key).get("line.lineId");
         lan.add(tea, 3, key);
         lan.set(line, 5);
-        assertThat(lan.page().body()).contains("ZQPRODUCT", "987654");
+        assertThat(lan.set(line, 5, "\"ZQNOTE\"").status()).isEqualTo(200);
+        assertThat(lan.set(line, 5, "\"ZQ" + "x".repeat(99) + "\"").status()).isEqualTo(400);
+        assertThat(lan.page().body()).contains("ZQPRODUCT", "987654", "ZQNOTE");
         lan.add(TestItem.of("ZQGONE"), 1);
         lan.add(new TestItem(tea.merchantId(), tea.storeId(), tea.productId(), "ZQ\\u0000"), 1);
         lan.add(new TestItem(tea.merchantId(), tea.storeId(), tea.productId(), "ZQ\"BROKEN"), 1);

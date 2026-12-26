@@ -20,8 +20,7 @@ import java.util.function.Function;
  * The cart as the customer sees it: current prices, and flags for what is wrong (BR-CRT-03; the table of flags is in
  * oms-workspace {@code integration.md}). A fact that is not known never blocks the checkout. The rules are those of
  * order-service's {@code QuoteReasonMapper}. A cart without a blocking flag can still be refused at checkout: for what is
- * unknown here (an item without a usable price too), and for what a cart does not see (the store's daily cap, its code, a
- * change in between).
+ * unknown here, and for what a cart does not see (the store's daily cap, its code, a change in between).
  *
  * @param stores          in the order of their first added line
  * @param total           of every line, blocked ones too; null, as {@code currency}, with more than one currency or no line
@@ -36,10 +35,14 @@ public record CartPage(List<Store> stores, BigDecimal total, String currency, bo
 
     /**
      * @param shown             name, photo and price of now, or the saved ones when there are none or the item is not on sale
+     * @param current           the price shown is the one of now
      * @param availableQuantity only from 0 to {@value #SHOWN_STOCK} (BR-CAT-04), else null
      */
-    public record Line(CartLine saved, ItemSnapshot shown, BigDecimal total, Integer availableQuantity, Set<LineFlag> flags,
-                       boolean blocked) {
+    public record Line(CartLine saved, ItemSnapshot shown, boolean current, BigDecimal total, Integer availableQuantity,
+                       Set<LineFlag> flags, boolean blocked) {
+    }
+
+    private record Shown(ItemSnapshot snapshot, boolean current) {
     }
 
     private static final int SHOWN_STOCK = 5;
@@ -93,31 +96,32 @@ public record CartPage(List<Store> stores, BigDecimal total, String currency, bo
 
     private static Line line(CartLine saved, Optional<StoreFacts> store, Optional<StockFacts> stock) {
         Set<LineFlag> flags = EnumSet.noneOf(LineFlag.class);
-        ItemSnapshot shown = shown(saved, store, flags);
+        Shown now = shown(saved, store, flags);
+        ItemSnapshot shown = now.snapshot();
         Integer available = null;
         if (!flags.contains(LineFlag.UNKNOWN_SKU)) {
             available = available(saved, stock, flags);
         }
         BigDecimal total = shown.price().multiply(BigDecimal.valueOf(saved.quantity().value()));
         OptionalInt minorUnits = CurrencyRules.minorUnits(shown.currency());
-        return new Line(saved, shown, minorUnits.isPresent() ? total.setScale(minorUnits.getAsInt(), RoundingMode.HALF_UP) : total,
+        return new Line(saved, shown, now.current(), minorUnits.isPresent() ? total.setScale(minorUnits.getAsInt(), RoundingMode.HALF_UP) : total,
                 available, flags, flags.stream().anyMatch(LineFlag::isBlocking));
     }
 
     /** Adds the flags of the catalog. */
-    private static ItemSnapshot shown(CartLine saved, Optional<StoreFacts> store, Set<LineFlag> flags) {
+    private static Shown shown(CartLine saved, Optional<StoreFacts> store, Set<LineFlag> flags) {
         if (store.isPresent() && !store.get().found()) {
             flags.add(LineFlag.UNKNOWN_SKU);
-            return saved.snapshot();
+            return new Shown(saved.snapshot(), false);
         }
         StoreFacts.SkuFacts sku = store.map(facts -> facts.skus().get(saved.item().sku().value())).orElse(null);
         if (sku == null) {
             flags.add(LineFlag.PRICE_UNKNOWN);
-            return saved.snapshot();
+            return new Shown(saved.snapshot(), false);
         }
         if (!sku.found() || !saved.item().productId().getValue().equals(sku.productId())) {
             flags.add(LineFlag.UNKNOWN_SKU);
-            return saved.snapshot();
+            return new Shown(saved.snapshot(), false);
         }
         String storeCurrency = store.get().currency();
         if (CurrencyRules.minorUnits(storeCurrency).isEmpty() || !storeCurrency.equals(sku.currency())) {
@@ -125,7 +129,7 @@ public record CartPage(List<Store> stores, BigDecimal total, String currency, bo
         }
         if (!sku.onSale()) {
             flags.add(LineFlag.PRODUCT_INACTIVE);
-            return saved.snapshot();
+            return new Shown(saved.snapshot(), false);
         }
         try {
             ItemSnapshot now = new ItemSnapshot(store.get().name(), sku.productName(), sku.skuName(), sku.thumbnailUrl(),
@@ -133,10 +137,10 @@ public record CartPage(List<Store> stores, BigDecimal total, String currency, bo
             if (!now.price().equals(saved.snapshot().price()) || !now.currency().equals(saved.snapshot().currency())) {
                 flags.add(LineFlag.PRICE_CHANGED);
             }
-            return now;
+            return new Shown(now, true);
         } catch (IllegalArgumentException e) {
-            flags.add(LineFlag.PRICE_UNKNOWN);
-            return saved.snapshot();
+            flags.add(LineFlag.PRICE_INVALID);
+            return new Shown(saved.snapshot(), false);
         }
     }
 

@@ -48,7 +48,8 @@ public class Cart {
 
     /**
      * Raises the quantity of an item that is in the cart, to 99 at most, or adds a line; saves how the item looks now. A
-     * code that has moved to another product is another item: its line takes the new product and only the new quantity.
+     * code that has moved to another product is another item: its line takes the new product and only the new quantity, and loses
+     * the note, which was about the old one.
      *
      * @throws CartRefusedException for a line or a store too many (BR-CRT-07); nothing is changed then
      */
@@ -57,20 +58,21 @@ public class Cart {
         Optional<CartLine> existing = lineOf(item);
         if (existing.isEmpty()) {
             checkRoomFor(item.storeId());
-            CartLine line = new CartLine(UUID.randomUUID(), item, quantity, snapshot);
+            CartLine line = new CartLine(UUID.randomUUID(), item, quantity, snapshot, null);
             lines.add(line);
             return changed(new CartChange.LineAdded(line));
         }
         CartLine old = existing.get();
-        Quantity total = old.item().equals(item) ? old.quantity().plus(quantity) : quantity;
-        return replace(old, new CartLine(old.id(), item, total, snapshot));
+        return replace(old, old.item().equals(item)
+                ? new CartLine(old.id(), item, old.quantity().plus(quantity), snapshot, old.note())
+                : new CartLine(old.id(), item, quantity, snapshot, null));
     }
 
     /** @throws CartRefusedException when the cart has no such line */
-    public Optional<CartChange> setQuantity(UUID lineId, Quantity quantity) {
+    public Optional<CartChange> setQuantity(UUID lineId, Quantity quantity, NoteChange note) {
         checkNotBeingOrdered();
         CartLine old = line(lineId).orElseThrow(() -> new CartRefusedException(Refusal.LINE_NOT_FOUND));
-        return replace(old, new CartLine(old.id(), old.item(), quantity, old.snapshot()));
+        return replace(old, new CartLine(old.id(), old.item(), quantity, old.snapshot(), note.appliedTo(old.note())));
     }
 
     /** Nothing when the line has gone already. */

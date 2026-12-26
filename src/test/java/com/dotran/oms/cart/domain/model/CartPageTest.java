@@ -18,6 +18,7 @@ import static com.dotran.oms.cart.domain.model.LineFlag.CURRENCY_MISMATCH;
 import static com.dotran.oms.cart.domain.model.LineFlag.INSUFFICIENT_STOCK;
 import static com.dotran.oms.cart.domain.model.LineFlag.NOT_ORDERABLE;
 import static com.dotran.oms.cart.domain.model.LineFlag.PRICE_CHANGED;
+import static com.dotran.oms.cart.domain.model.LineFlag.PRICE_INVALID;
 import static com.dotran.oms.cart.domain.model.LineFlag.PRICE_UNKNOWN;
 import static com.dotran.oms.cart.domain.model.LineFlag.PRODUCT_INACTIVE;
 import static com.dotran.oms.cart.domain.model.LineFlag.STOCK_UNKNOWN;
@@ -36,7 +37,7 @@ class CartPageTest {
     /** A line whose item is on sale at its saved price, with plenty of stock. */
     private CartLine line(StoreId in, String sku, int quantity, String price, String currency) {
         CartLine line = new CartLine(UUID.randomUUID(), item(in, sku), new Quantity(quantity),
-                new ItemSnapshot("Saved shop", "Saved name", null, "saved.webp", new BigDecimal(price), currency));
+                new ItemSnapshot("Saved shop", "Saved name", null, "saved.webp", new BigDecimal(price), currency), null);
         lines.add(line);
         stores.computeIfAbsent(in, id -> open(currency));
         sells(line, price, currency, "ACTIVE", "ACTIVE");
@@ -183,14 +184,21 @@ class CartPageTest {
     }
 
     @Test
-    @DisplayName("PRICE_UNKNOWN: no usable price now, or the item is missing in the answer")
-    void priceUnknown() {
+    @DisplayName("PRICE_INVALID: the item has no usable price now; it blocks. PRICE_UNKNOWN: it is missing in the answer; it does not")
+    void noPrice() {
         CartLine tea = tea(1);
         for (String price : new String[]{null, "-1", "1.005"}) {
             sells(tea, price, "VND", "ACTIVE", "ACTIVE");
-            assertThat(only().flags()).containsExactly(PRICE_UNKNOWN);
+            assertThat(only().flags()).containsExactly(PRICE_INVALID);
+            assertThat(only().current()).isFalse();
+            assertThat(page().checkoutBlocked()).isTrue();
             saved(only());
         }
+        sells(tea, "120000", null, "ACTIVE", "ACTIVE");
+        assertThat(only().flags()).containsExactlyInAnyOrder(CURRENCY_MISMATCH, PRICE_INVALID);
+        stores.get(store).skus().put("TEA", new SkuFacts(true, tea.item().productId().getValue(), "a".repeat(256), null, null,
+                new BigDecimal("120000"), "VND", "ACTIVE", "ACTIVE"));
+        assertThat(only().flags()).as("a name that cannot be saved").containsExactly(PRICE_INVALID);
         stores.get(store).skus().clear();
         assertThat(only().flags()).containsExactly(PRICE_UNKNOWN);
         assertThat(page().checkoutBlocked()).isFalse();

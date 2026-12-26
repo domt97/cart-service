@@ -6,8 +6,8 @@ and races are `architecture/flows/cart.md`; its contract is `architecture/integr
 review a change gets: workspace `CLAUDE.md` → *Review policy*. Branches, CI and oms-core releases: workspace
 `architecture/delivery.md`.
 
-**State:** ADR 0011, part A, is complete here: the cart, its page and the housekeeping. Of the real checkout (part B) only the tables (V2) and the
-locked cart are built: nothing sets `CHECKING_OUT` or writes `cart_checkouts`, `cart_lines.note` or `outbox_events` yet.
+**State:** ADR 0011, part A, is complete here: the cart, its page and the housekeeping. Of the real checkout (part B) only the tables (V2), the
+locked cart, the note and the prices digest are built: nothing sets `CHECKING_OUT` or writes `cart_checkouts` or `outbox_events` yet.
 
 ## Owns
 
@@ -16,7 +16,7 @@ The server cart: at most one live cart per customer, with items of several store
 | Table | Holds |
 |---|---|
 | `carts` | customer, status (`ACTIVE`, `CHECKING_OUT`, `CHECKED_OUT`, `ABANDONED`), `version` (+ 1 with every change of the lines), last activity, closing time |
-| `cart_lines` | one row per item (store + SKU) with quantity 1–99, and the names, photo and price of the time it was added |
+| `cart_lines` | one row per item (store + SKU) with quantity 1–99, the shopper's note, and the names, photo and price of the time it was added |
 | `cart_add_keys` | the `Idempotency-Key` of each successful add with its content, kept 24 hours |
 | `cart_checkouts` | one row per checkout (cart + version): what was sent, only while it is open because it holds the address, then the outcome |
 | `outbox_events` | transactional outbox; will stay empty, rows are inserted and deleted in one transaction |
@@ -47,7 +47,9 @@ lines, 10 stores, whether anything changed); the services only load, call it and
 - **An add** (`AddLineService`): key → stores-service → `CHECKOUT_IN_PROGRESS` → limits. The key is taken in the transaction that writes the line, so a refused add
   leaves it free. A lost race (another first add, a key or cart that vanished) rolls back and runs once more, then `CART_BUSY`.
 - **Lock order:** the key, then the cart. Every other write locks only the cart.
-- A code that has moved to another product: the line takes the new product and only the added quantity (a safety net; BR-CAT-09
+- **The note** (BR-CRT-09, `Note`): PUT without `note` keeps it, null or blank removes it (`NoteChange`), and it changes together with the quantity, with one new
+  version. Another note must raise the version, or order-service answers `CONTENT_MISMATCH`. An add keeps it.
+- A code that has moved to another product: the line takes the new product and only the added quantity, and loses its note (a safety net; BR-CAT-09
   prevents it today).
 - **Refusals** are `CartRefusedException(Refusal)`; the enum names are the API's codes (renaming one is BREAKING), and
   `CartExceptionHandler` gives each its status and text.
@@ -63,6 +65,10 @@ lines, 10 stores, whether anything changed); the services only load, call it and
   "open" or "sold out".
 - The flags follow order-service's `QuoteReasonMapper`, and `CurrencyRules` is a copy of its class: a rule that changes there changes here. The names in
   `StoreFlag` and `LineFlag` are the API's codes (renaming one is BREAKING).
+- `PRICE_INVALID` blocks: stores-service answered, but `ItemSnapshot` refuses the price, currency or a text, so waiting does not help. `PRICE_UNKNOWN` only
+  means that it did not answer, or left out the item or a field it always has.
+- **`pricesDigest`** (`PricesDigest`, BR-CRT-08): one hash of cart, version and each line's quantity, current price and currency; null for an empty cart, or when a line's price is
+  not the one of now (`CartPage.Line.current`, never the flags: a missing stock record says nothing about the price). The checkout will compare it.
 - Money (BR-ORD-04): each line is rounded HALF_UP to the currency's minor units, then added. `availableQuantity` is told only up to 5 (BR-CAT-04).
 - `closedCart`: only without a live cart, for the newest closed one, if the 7 days closed it (not an order), it had items and that was less than 30 days ago.
 
@@ -106,7 +112,7 @@ comes with ADR 0011, part B.
   `FormContentFilter` is off: it would read a form body of any size before the token is checked.
 
 ## Logs
-What a customer buys and the token appear in no log line, exception message or metric.
+What a customer buys, the notes and the token appear in no log line, exception message or metric.
 - oms-core's request log stays off (`app.logging.http.enabled: false`); `AccessLogFilter` writes one line per request: method,
   path, status, duration.
 - The loggers pinned at INFO in `application.yaml` print bodies, bound values or headers below INFO: **never lower one**
@@ -130,7 +136,7 @@ is busy as well (`BrokenConnectionIT` freezes the database to prove it).
 
 ```
 CartServiceApplication        scans com.dotran.oms, minus oms-core's cloud package and its GlobalExceptionHandler
-domain/model                  Cart, CartStatus, CartLine, Item, ItemSnapshot, Quantity, SkuCode, Texts, CartChange; CartPage from CartFacts, with StoreFlag, LineFlag, CurrencyRules (no Spring)
+domain/model                  Cart, CartStatus, CartLine, Item, ItemSnapshot, Quantity, SkuCode, Note, NoteChange, PricesDigest, Texts, CartChange; CartPage from CartFacts, with StoreFlag, LineFlag, CurrencyRules (no Spring)
 domain/exception              CartRefusedException + Refusal, InvalidFieldException
 application/usecase, service  one use case per call; CartTransactions, ExpectedUser
 application/repository        CartRepository, AddKeyRepository, HousekeepingRepository
@@ -172,7 +178,7 @@ a person); the other `cart.facts.unknown`, `cart.add{STORE_UNAVAILABLE}` and `ca
 
 ## Tests
 - `./gradlew test`: no Docker. `ApplicationConfigTest` pins the committed settings, `SecuritySliceTest` the chains and
-  `ErrorAnswersSliceTest` the shared error answers, because the integration job is not a required check. `CartTest` and `CartPageTest` the rules, `InternalCallsTest` the calls against a real HTTP server,
+  `ErrorAnswersSliceTest` the shared error answers, because the integration job is not a required check. `CartTest`, `CartPageTest` and `PricesDigestTest` the rules, `InternalCallsTest` the calls against a real HTTP server,
   `CartControllerSliceTest` the contract's answers and their order.
 - `./gradlew integrationTest` (Docker): `support/PostgresIT` starts the whole application on random ports with one Postgres 16
   container, `TokenIssuer`, which signs real tokens as Keycloak would, and `OtherServices`, a stand-in for stores-service and inventory-service. The job is off there; `HousekeepingIT` calls the steps, and checks the indexes with Postgres's own counters. `CartLinesIT` (the
