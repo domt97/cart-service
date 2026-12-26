@@ -46,6 +46,14 @@ public class HousekeepingPersistenceAdapter implements HousekeepingRepository {
                 + "AND k.idempotency_key = due.idempotency_key", max);
     }
 
+    /** Locks only the checkout, never its cart: it cannot wait in a circle with an outcome or with the deletion of the cart. */
+    @Override
+    public int deleteDecidedCheckouts(int max) {
+        return jdbc.update("WITH due AS MATERIALIZED (SELECT cart_id, cart_version FROM cart_checkouts WHERE status <> 'PLACING' "
+                + "AND decided_at <= now() - " + KEPT_AFTER_CLOSING + " ORDER BY decided_at LIMIT ? FOR UPDATE SKIP LOCKED) "
+                + "DELETE FROM cart_checkouts k USING due WHERE k.cart_id = due.cart_id AND k.cart_version = due.cart_version", max);
+    }
+
     @Override
     public double oldestOverdueSeconds() {
         Double seconds = jdbc.queryForObject("SELECT EXTRACT(EPOCH FROM now() - interval '168 hours' - min(last_activity_at)) "

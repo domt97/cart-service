@@ -32,6 +32,9 @@ class ApplicationConfigTest {
             "org.springframework.security.web",
             "org.springframework.jdbc",
             "org.postgresql",
+            "org.springframework.kafka",
+            "org.springframework.messaging",
+            "org.apache.kafka",
             "org.apache.tomcat",
             "org.apache.catalina",
             "org.apache.coyote"
@@ -108,6 +111,19 @@ class ApplicationConfigTest {
                 "app.housekeeping.gauge-interval", "PT1M", "spring.task.scheduling.pool.size", "2",
                 "spring.task.scheduling.shutdown.await-termination", "true"));
         assertProperties(Map.of("app.housekeeping.enabled", "false"), "HOUSEKEEPING_ENABLED=false");
+    }
+
+    @Test
+    @DisplayName("order-service's answers are read, also in localdev; the pool has room for the listeners and the jobs")
+    void replies() {
+        Map<String, String> expected = Map.of("app.checkout.replies.enabled", "true", "app.kafka.dlt-replicas", "1",
+                "spring.kafka.consumer.auto-offset-reset", "earliest", "spring.kafka.bootstrap-servers", "localhost:9092",
+                "spring.kafka.admin.operation-timeout", "10s", "spring.datasource.hikari.maximum-pool-size", "14");
+        assertProperties(expected);
+        assertProperties(expected, "spring.profiles.active=localdev");
+        assertProperties(Map.of("app.checkout.replies.enabled", "false", "spring.kafka.bootstrap-servers", "kafka:29092",
+                        "app.kafka.dlt-replicas", "3"),
+                "CHECKOUT_REPLIES_ENABLED=false", "KAFKA_BOOTSTRAP_SERVERS=kafka:29092", "KAFKA_DLT_REPLICAS=3");
     }
 
     @Test
