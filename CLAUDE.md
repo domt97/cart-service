@@ -1,28 +1,33 @@
 # cart-service — Cart bounded context
 
 Part of the OMS. System-wide map, rules and other services: **`oms-workspace`** (https://github.com/domt97/oms-workspace
-— `CLAUDE.md`, `architecture/`). The design of this service is ADR 0011; its rules are BR-CRT-01..07 and BR-USR-02; its flow
+— `CLAUDE.md`, `architecture/`). The design of this service is ADR 0011; its rules are BR-CRT-01..09 and BR-USR-02; its flow
 and races are `architecture/flows/cart.md`; its contract is `architecture/integration.md`, *REST — cart-service*. How much
 review a change gets: workspace `CLAUDE.md` → *Review policy*. Branches, CI and oms-core releases: workspace
 `architecture/delivery.md`.
 
-**State:** ADR 0011, part A, is complete here: the cart, its page and the housekeeping. Not built: the real checkout (part B).
+**State:** ADR 0011, part A, is complete here: the cart, its page and the housekeeping. Of the real checkout (part B) only the tables (V2) and the
+locked cart are built: nothing sets `CHECKING_OUT` or writes `cart_checkouts`, `cart_lines.note` or `outbox_events` yet.
 
 ## Owns
 
-The server cart: at most one live cart per customer, with items of several stores. Postgres DB `cart`, schema `cart` (V1):
+The server cart: at most one live cart per customer, with items of several stores. Postgres DB `cart`, schema `cart` (V1, V2):
 
 | Table | Holds |
 |---|---|
-| `carts` | customer, status (`ACTIVE`, `ABANDONED`), `version` (+ 1 with every change of the lines), last activity, closing time |
+| `carts` | customer, status (`ACTIVE`, `CHECKING_OUT`, `CHECKED_OUT`, `ABANDONED`), `version` (+ 1 with every change of the lines), last activity, closing time |
 | `cart_lines` | one row per item (store + SKU) with quantity 1–99, and the names, photo and price of the time it was added |
 | `cart_add_keys` | the `Idempotency-Key` of each successful add with its content, kept 24 hours |
+| `cart_checkouts` | one row per checkout (cart + version): what was sent, only while it is open because it holds the address, then the outcome |
+| `outbox_events` | transactional outbox; will stay empty, rows are inserted and deleted in one transaction |
 
 - `customer_id` is the `sub` of the customer's token (`CustomerId`). Customer-owned data: **no merchant owns a cart**; the
   `merchant_id` of a line only names the store's merchant. A request reads and writes by `customer_id`, or by the id of a cart it read that way; only the
   housekeeping works across customers.
-- **One live cart per customer** is `uk_carts_live` (partial unique index), never a check in code.
-- **`closed_at` = `last_activity_at` + 168 hours**, whoever closes the cart. Hours, not `'7 days'`: that would shift with a clock
+- **One open cart per customer** (`ACTIVE` or `CHECKING_OUT`) is `uk_carts_open` (partial unique index), never a check in code. `uk_carts_live` (`ACTIVE`
+  only) is there for instances older than V2 and is dropped later. The insert of a first cart keeps `ON CONFLICT … WHERE status = 'ACTIVE'`: both
+  indexes then decide without an error (`OneOpenCartIT`); with the wider predicate `uk_carts_live` would raise one.
+- **`closed_at`** of an `ABANDONED` cart = `last_activity_at` + 168 hours, whoever closes it; of a `CHECKED_OUT` one the time of the final outcome. Hours, not `'7 days'`: that would shift with a clock
   change of the session's time zone.
 
 ## Changing the cart
@@ -34,9 +39,12 @@ lines, 10 stores, whether anything changed); the services only load, call it and
 - **`CartRepository.lockLive`** is the first step of every write: it locks the live cart, or closes it when it is overdue. A refusal
   must then be thrown **after** the commit, or the cart is open again (`SetQuantityService`). The lines are read in a second
   statement, after the lock.
-- **The database's clock decides** (`now()`): overdue is `last_activity_at <= now() - 168 hours`, everywhere the same.
+- **While an order is being placed** (`CHECKING_OUT`) the cart is live but cannot change: every method of `Cart` refuses first with `CHECKOUT_IN_PROGRESS`, also
+  one that would change nothing. Only the repeat of an add that worked is answered as usual. Such a cart is never overdue or stale, so no job, page or
+  write closes it.
+- **The database's clock decides** (`now()`): overdue is `ACTIVE` and `last_activity_at <= now() - 168 hours`, everywhere the same.
 - **Only a real change** raises the version and renews the 7 days. `CartRepository.save` refuses a cart that was not locked.
-- **An add** (`AddLineService`): key → stores-service → limits. The key is taken in the transaction that writes the line, so a refused add
+- **An add** (`AddLineService`): key → stores-service → `CHECKOUT_IN_PROGRESS` → limits. The key is taken in the transaction that writes the line, so a refused add
   leaves it free. A lost race (another first add, a key or cart that vanished) rolls back and runs once more, then `CART_BUSY`.
 - **Lock order:** the key, then the cart. Every other write locks only the cart.
 - A code that has moved to another product: the line takes the new product and only the added quantity (a safety net; BR-CAT-09
@@ -48,19 +56,19 @@ lines, 10 stores, whether anything changed); the services only load, call it and
 ## The cart page
 `GET /v1/cart/me` (`GetCartService`): read the cart → commit → ask both services → `domain/model/CartPage` makes the flags and the money.
 
-- **Opening it is activity**, noted at most once an hour (`ActiveCart.stale`), so most views write nothing. The version stays.
-- The cart and its lines are read in **one statement**: a version never comes with the lines of another moment. When the job or
-  another device is faster than the page's own write, it reads once more, then `CART_BUSY`.
+- **Opening it is activity**, noted at most once an hour (`OpenCart.stale`), so most views write nothing. The version stays.
+- The cart and its lines are read in **one statement**: a version never comes with the lines of another moment. When the job, a
+  checkout or another device is faster than the page's own write, it reads once more, then `CART_BUSY`.
 - **The page is always answered**, whatever the other services do. A fact that is unknown never blocks, and is never shown as "not found",
   "open" or "sold out".
 - The flags follow order-service's `QuoteReasonMapper`, and `CurrencyRules` is a copy of its class: a rule that changes there changes here. The names in
   `StoreFlag` and `LineFlag` are the API's codes (renaming one is BREAKING).
 - Money (BR-ORD-04): each line is rounded HALF_UP to the currency's minor units, then added. `availableQuantity` is told only up to 5 (BR-CAT-04).
-- `closedCart`: only without a live cart, for the newest closed one, if it had items and was closed less than 30 days ago.
+- `closedCart`: only without a live cart, for the newest closed one, if the 7 days closed it (not an order), it had items and that was less than 30 days ago.
 
 ## Housekeeping
 `HousekeepingJob`, every 5 minutes on every instance (`app.housekeeping`; `HOUSEKEEPING_ENABLED=false` switches it off): closes overdue carts,
-deletes carts closed 30 days ago with their lines, deletes keys of 24 hours.
+deletes carts closed 30 days ago, ordered ones too, with their lines and checkouts, deletes keys of 24 hours.
 - Batches of 500 rows (100 carts to delete), each its own transaction of 10 s, at most 20 per step and run; what is left waits for the next run. The steps are
   independent. At shutdown the running batch is the last one.
 - Rows are picked with `FOR UPDATE SKIP LOCKED`: instances share them and nobody waits. No lock is needed around the job.
@@ -82,7 +90,7 @@ by `ServicesFacts` through `InternalCalls` (`infrastructure/client`):
   starts the 5 s pause.
 - Logs: the reason and the status only.
 
-Port **8108**; actuator on the management port **9108**. No events, no Kafka, no outbox, no `/internal` endpoint of its own. The real checkout
+Port **8108**; actuator on the management port **9108**. No events, no Kafka, nothing written to the outbox yet, no `/internal` endpoint of its own. The real checkout
 comes with ADR 0011, part B.
 
 ## Security
@@ -122,7 +130,7 @@ is busy as well (`BrokenConnectionIT` freezes the database to prove it).
 
 ```
 CartServiceApplication        scans com.dotran.oms, minus oms-core's cloud package and its GlobalExceptionHandler
-domain/model                  Cart, CartLine, Item, ItemSnapshot, Quantity, SkuCode, Texts, CartChange; CartPage from CartFacts, with StoreFlag, LineFlag, CurrencyRules (no Spring)
+domain/model                  Cart, CartStatus, CartLine, Item, ItemSnapshot, Quantity, SkuCode, Texts, CartChange; CartPage from CartFacts, with StoreFlag, LineFlag, CurrencyRules (no Spring)
 domain/exception              CartRefusedException + Refusal, InvalidFieldException
 application/usecase, service  one use case per call; CartTransactions, ExpectedUser
 application/repository        CartRepository, AddKeyRepository, HousekeepingRepository
@@ -169,7 +177,7 @@ a person); the other `cart.facts.unknown`, `cart.add{STORE_UNAVAILABLE}` and `ca
 - `./gradlew integrationTest` (Docker): `support/PostgresIT` starts the whole application on random ports with one Postgres 16
   container, `TokenIssuer`, which signs real tokens as Keycloak would, and `OtherServices`, a stand-in for stores-service and inventory-service. The job is off there; `HousekeepingIT` calls the steps, and checks the indexes with Postgres's own counters. `CartLinesIT` (the
   contract end to end, two customers, the 7 days), `CartPageIT`, `CartRaceIT` (the races of `flows/cart.md`, the other side held open),
-  `ConnectionUseIT`, `LogSecrecyIT` (root at TRACE). `CartTablesIT` (V1, the constraints by name),
+  `ConnectionUseIT`, `LogSecrecyIT` (root at TRACE). `CartTablesIT` (V1 and V2, the constraints by name), `CheckoutMigrationIT` (V2 on existing carts, with V1's statements), `OneOpenCartIT`,
   `ClosedServiceIT` (what each port answers without and with a real token, the guard on real requests), `BrokenConnectionIT`. Random ports are a
   stated exception to sa-testing-strategy rule 8: MockMvc cannot show two ports.
 
@@ -191,5 +199,5 @@ Branch **from `develop`** (`feature/…`, `fix/…`), PR **into `develop`**. Nev
 ## Pitfalls
 - Do not add `spring.profiles.include: core`: oms-core's `application-core.yaml` turns the API docs on and sets AWS
   client values.
-- Never edit an applied migration; the next one is `V2__….sql`.
+- Never edit an applied migration; the next one is `V3__….sql`.
 - Health includes the database: with it down the answer (503) takes up to 3 s (the pool's wait). Never restart on it.

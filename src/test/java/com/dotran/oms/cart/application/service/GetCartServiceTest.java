@@ -1,13 +1,14 @@
 package com.dotran.oms.cart.application.service;
 
 import com.dotran.oms.cart.application.client.CartFactsClient;
-import com.dotran.oms.cart.application.dto.ActiveCart;
 import com.dotran.oms.cart.application.dto.CartView;
 import com.dotran.oms.cart.application.dto.ClosedCart;
+import com.dotran.oms.cart.application.dto.OpenCart;
 import com.dotran.oms.cart.application.dto.StoreItems;
 import com.dotran.oms.cart.application.repository.CartRepository;
 import com.dotran.oms.cart.domain.model.Cart;
 import com.dotran.oms.cart.domain.model.CartFacts;
+import com.dotran.oms.cart.domain.model.CartStatus;
 import com.dotran.oms.cart.domain.model.Quantity;
 import com.dotran.oms.core.domain.id.CustomerId;
 import com.dotran.oms.core.domain.id.StoreId;
@@ -52,12 +53,12 @@ class GetCartServiceTest {
     }
 
     @SafeVarargs
-    private void active(Optional<ActiveCart> first, Optional<ActiveCart>... next) {
-        when(carts.findActive(LAN)).thenReturn(first, next);
+    private void active(Optional<OpenCart> first, Optional<OpenCart>... next) {
+        when(carts.findOpen(LAN)).thenReturn(first, next);
     }
 
-    private Optional<ActiveCart> cart(boolean overdue, boolean stale) {
-        return Optional.of(new ActiveCart(cart, overdue, stale));
+    private Optional<OpenCart> cart(boolean overdue, boolean stale) {
+        return Optional.of(new OpenCart(cart, overdue, stale));
     }
 
     @Test
@@ -73,6 +74,7 @@ class GetCartServiceTest {
         active(cart(false, false));
         CartView view = service.get(LAN);
         assertThat(view.summary().lineCount()).isEqualTo(3);
+        assertThat(view.status()).isEqualTo(CartStatus.ACTIVE);
         assertThat(view.closedCart()).isNull();
         verify(carts, never()).noteActivity(any());
         InOrder order = inOrder(manager, client);
@@ -98,6 +100,7 @@ class GetCartServiceTest {
         active(cart(false, true), Optional.empty());
         CartView view = service.get(LAN);
         assertThat(view.summary().cartId()).isNull();
+        assertThat(view.status()).isNull();
         assertThat(view.closedCart()).isEqualTo(closed);
     }
 
@@ -107,6 +110,16 @@ class GetCartServiceTest {
         active(cart(true, true), cart(false, false));
         assertThat(service.get(LAN).summary().cartId()).isEqualTo(cart.getId());
         verify(carts, never()).newestClosed(any());
+    }
+
+    @Test
+    @DisplayName("a checkout starts while its activity is noted: read again, shown as being ordered")
+    void orderedMeanwhile() {
+        Cart ordered = new Cart(cart.getId(), LAN, CartStatus.CHECKING_OUT, 1, List.of());
+        active(cart(false, true), Optional.of(new OpenCart(ordered, false, false)));
+        CartView view = service.get(LAN);
+        assertThat(view.status()).isEqualTo(CartStatus.CHECKING_OUT);
+        assertThat(view.summary().cartId()).isEqualTo(cart.getId());
     }
 
     @Test

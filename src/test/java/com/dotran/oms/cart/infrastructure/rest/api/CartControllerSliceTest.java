@@ -19,6 +19,7 @@ import com.dotran.oms.cart.domain.exception.Refusal;
 import com.dotran.oms.cart.domain.model.CartFacts;
 import com.dotran.oms.cart.domain.model.CartLine;
 import com.dotran.oms.cart.domain.model.CartPage;
+import com.dotran.oms.cart.domain.model.CartStatus;
 import com.dotran.oms.cart.domain.model.Item;
 import com.dotran.oms.cart.domain.model.Quantity;
 import com.dotran.oms.cart.domain.model.StockFacts;
@@ -146,11 +147,11 @@ class CartControllerSliceTest {
                 Map.of("TEA", new StoreFacts.SkuFacts(true, TEA.productId().getValue(), "Tea", null, null, new BigDecimal("1E+5"),
                         "VND", "ACTIVE", "ACTIVE")))),
                 Map.of(TEA.storeId(), Map.of("TEA", new StockFacts(true, TEA.productId().getValue(), true, 1))));
-        when(getCart.get(LAN)).thenReturn(new CartView(SUMMARY, CartPage.of(List.of(line), facts), null));
+        when(getCart.get(LAN)).thenReturn(new CartView(SUMMARY, CartStatus.CHECKING_OUT, CartPage.of(List.of(line), facts), null));
         String body = mvc.perform(get(ME).with(token(LAN_ID))).andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(content().json(("{" + SHORT_FORM + """
-                        ,"total":200000,"currency":"VND","checkoutBlocked":true,"closedCart":null,"stores":[{"merchantId":"%s",
+                        ,"status":"CHECKING_OUT","total":200000,"currency":"VND","checkoutBlocked":true,"closedCart":null,"stores":[{"merchantId":"%s",
                         "storeId":"%s","storeName":"Shop now","flags":["STORE_CLOSED"],"blocked":true,"currency":"VND",
                         "subtotal":200000,"lines":[{"lineId":"%s","productId":"%s","sku":"TEA","productName":"Tea","skuName":null,
                         "thumbnailUrl":null,"quantity":2,"price":100000,"currency":"VND","lineTotal":200000,
@@ -163,10 +164,10 @@ class CartControllerSliceTest {
     @Test
     @DisplayName("no cart, closed after 7 days")
     void closedCart() throws Exception {
-        when(getCart.get(LAN)).thenReturn(new CartView(CartSummary.none(LAN), CartPage.of(List.of(), CartFacts.UNKNOWN),
+        when(getCart.get(LAN)).thenReturn(new CartView(CartSummary.none(LAN), null, CartPage.of(List.of(), CartFacts.UNKNOWN),
                 new ClosedCart(CART, Instant.parse("2026-12-25T09:00:00Z"), 3)));
         mvc.perform(get(ME).with(token(LAN_ID))).andExpect(status().isOk()).andExpect(content().json("""
-                {"customerId":"%s","cartId":null,"version":null,"itemCount":0,"lineCount":0,"stores":[],"total":null,"currency":null,
+                {"customerId":"%s","cartId":null,"status":null,"version":null,"itemCount":0,"lineCount":0,"stores":[],"total":null,"currency":null,
                  "checkoutBlocked":false,"closedCart":{"cartId":"%s","closedAt":"2026-12-25T09:00:00Z","itemCount":3}}
                 """.formatted(LAN_ID, CART.getValue()), true));
     }

@@ -22,9 +22,8 @@ public class SetQuantityService implements SetQuantityUseCase {
     @Override
     public ChangedLine set(SetQuantityCmd cmd) {
         ExpectedUser.check(cmd.customerId(), cmd.expectedUser());
-        // Thrown after the commit: an overdue cart stays closed.
+        // Without a live cart thrown after the commit: an overdue one stays closed. A live cart's own refusal has written nothing.
         return transactions.write(() -> carts.lockLive(cmd.customerId())
-                        .filter(cart -> cart.line(cmd.lineId()).isPresent())
                         .map(cart -> {
                             cart.setQuantity(cmd.lineId(), cmd.quantity()).ifPresent(change -> carts.save(cart, change));
                             return new ChangedLine(CartSummary.of(cart), cart.line(cmd.lineId()).orElseThrow());

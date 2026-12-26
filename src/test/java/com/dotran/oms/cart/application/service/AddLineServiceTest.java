@@ -2,6 +2,7 @@ package com.dotran.oms.cart.application.service;
 
 import com.dotran.oms.cart.application.client.StoreFactsClient;
 import com.dotran.oms.cart.application.command.AddLineCmd;
+import com.dotran.oms.cart.domain.model.CartStatus;
 import com.dotran.oms.cart.domain.model.StoreFacts;
 import com.dotran.oms.cart.domain.model.StoreFacts.SkuFacts;
 import com.dotran.oms.cart.application.repository.AddKeyRepository;
@@ -11,6 +12,7 @@ import com.dotran.oms.cart.domain.exception.Refusal;
 import com.dotran.oms.cart.domain.model.Cart;
 import com.dotran.oms.cart.domain.model.Item;
 import com.dotran.oms.cart.domain.model.Quantity;
+import com.dotran.oms.core.domain.id.CartId;
 import com.dotran.oms.core.domain.id.CustomerId;
 import com.dotran.oms.core.domain.id.StoreId;
 import org.junit.jupiter.api.DisplayName;
@@ -138,6 +140,18 @@ class AddLineServiceTest {
         refused(Refusal.IDEMPOTENCY_KEY_REUSED);
         verifyNoInteractions(stores);
         verify(keys, never()).insertIfAbsent(any());
+    }
+
+    @Test
+    @DisplayName("while an order is being placed: the item is looked at first; then refused and rolled back, so the key stays free")
+    void beingOrdered() {
+        when(carts.lockLive(LAN)).thenReturn(Optional.of(new Cart(CartId.newCartId(), LAN, CartStatus.CHECKING_OUT, 3, List.of())));
+        when(stores.factsOf(any(), any())).thenReturn(Optional.empty());
+        refused(Refusal.STORE_UNAVAILABLE);
+        storeAnswers(onSale());
+        clearInvocations(manager);
+        refused(Refusal.CHECKOUT_IN_PROGRESS);
+        verify(manager).rollback(any());
     }
 
     @Test

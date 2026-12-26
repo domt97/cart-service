@@ -216,6 +216,62 @@ class CartRaceIT extends PostgresIT {
     }
 
     @Test
+    @DisplayName("a change against a checkout that starts: 409, nothing written, and the key of an add stays free")
+    void changeAgainstCheckout() throws Exception {
+        Answer added = lan.add(tea, 5);
+        String line = added.get("line.lineId");
+        UUID key = UUID.randomUUID();
+        List<Callable<Answer>> calls = List.of(() -> lan.add(tea, 1, key), () -> lan.set(line, 1), () -> lan.remove(line),
+                () -> lan.clear(added.get("cartId"), 1));
+        for (Callable<Answer> call : calls) {
+            assertThat(against(this::startCheckout, call).code()).isEqualTo("CHECKOUT_IN_PROGRESS");
+            assertThat(lan.summary().counts()).isEqualTo("1/5/1");
+            jdbc.update("UPDATE carts SET status = 'ACTIVE'");
+        }
+        assertThat(lan.add(tea, 1, key).counts()).isEqualTo("2/6/1");
+    }
+
+    @Test
+    @DisplayName("the page of a cart not used for hours against a checkout that starts: shown as being ordered")
+    void pageAgainstCheckout() throws Exception {
+        lan.add(tea, 5);
+        jdbc.update("UPDATE carts SET last_activity_at = now() - interval '2 hours'");
+        Answer page = against(this::startCheckout, lan::page);
+        assertThat(page.<String>get("status")).isEqualTo("CHECKING_OUT");
+        assertThat(page.counts()).isEqualTo("1/5/1");
+    }
+
+    @Test
+    @DisplayName("an add against the order that succeeds: a new cart; what was ordered stays as it was")
+    void addAgainstPlacedOrder() throws Exception {
+        String ordered = lan.add(tea, 5).get("cartId");
+        startOrdering(lan);
+        Answer answer = against(other -> update(other, "UPDATE carts SET status = 'CHECKED_OUT', closed_at = now()"),
+                () -> lan.add(tea, 1));
+        assertThat(answer.counts()).isEqualTo("1/1/1");
+        assertThat(answer.<String>get("cartId")).isNotEqualTo(ordered);
+        assertThat(jdbc.queryForObject("SELECT quantity FROM cart_lines WHERE cart_id = ?::uuid", Integer.class, ordered)).isEqualTo(5);
+    }
+
+    @Test
+    @DisplayName("changes against the order that is refused: the cart is open again with a new version, so emptying the old one is 409")
+    void changeAgainstRefusedOrder() throws Exception {
+        Answer added = lan.add(tea, 5);
+        startOrdering(lan);
+        assertThat(against(this::reopen, () -> lan.clear(added.get("cartId"), 1)).code()).isEqualTo("CART_CHANGED");
+        startOrdering(lan);
+        assertThat(against(this::reopen, () -> lan.set(added.get("line.lineId"), 7)).counts()).isEqualTo("4/7/1");
+    }
+
+    private void reopen(Connection other) throws Exception {
+        assertThat(update(other, "UPDATE carts SET status = 'ACTIVE', version = version + 1, last_activity_at = now()")).isEqualTo(1);
+    }
+
+    private void startCheckout(Connection other) throws Exception {
+        assertThat(update(other, "UPDATE carts SET status = 'CHECKING_OUT' WHERE status = 'ACTIVE'")).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("a quantity against emptying: the lines are read after the wait, so 404")
     void setAgainstClear() throws Exception {
         String line = lan.add(tea, 5).get("line.lineId");

@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -14,6 +15,8 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Base of the integration tests: the whole application on random ports against one Postgres 16 container for the run,
@@ -89,6 +92,20 @@ public abstract class PostgresIT {
         }
     }
 
+    /** The same server, another schema: for a test that runs the migrations itself. */
+    protected static DriverManagerDataSource schema(String name) {
+        DriverManagerDataSource source = new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(),
+                POSTGRES.getPassword());
+        source.setSchema(name);
+        return source;
+    }
+
+    /** What the checkout will do when it starts: the customer's cart is being ordered. */
+    protected void startOrdering(CartClient customer) {
+        assertThat(jdbc.update("UPDATE carts SET status = 'CHECKING_OUT' WHERE customer_id = ? AND status = 'ACTIVE'", customer.id))
+                .isEqualTo(1);
+    }
+
     protected static int update(Connection other, String sql, Object... args) throws SQLException {
         try (PreparedStatement statement = other.prepareStatement(sql)) {
             for (int i = 0; i < args.length; i++) {
@@ -123,6 +140,6 @@ public abstract class PostgresIT {
     @BeforeEach
     void reset() {
         OTHERS.reset();
-        jdbc.execute("TRUNCATE TABLE carts, cart_lines, cart_add_keys");
+        jdbc.execute("TRUNCATE TABLE carts, cart_lines, cart_add_keys, cart_checkouts, outbox_events");
     }
 }

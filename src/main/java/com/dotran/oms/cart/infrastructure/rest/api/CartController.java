@@ -59,7 +59,8 @@ public class CartController {
 
     @GetMapping
     @Operation(summary = "My cart, with current prices and what is wrong with it", description = "Without a cart it has no "
-            + "stores; closedCart says when one was closed after 7 days. Flags never seen before: go by blocked")
+            + "stores; closedCart says when one was closed after 7 days. "
+            + "status CHECKING_OUT: an order is being placed, no change is possible. Flags never seen before: go by blocked")
     public CartResponse get(@CurrentCustomer CustomerId customerId) {
         return CartPageMapper.toResponse(getCart.get(customerId));
     }
@@ -72,7 +73,8 @@ public class CartController {
 
     @PostMapping("/lines")
     @Operation(summary = "Add an item", description = "The same Idempotency-Key and content again adds nothing. "
-            + "404 ITEM_NOT_FOUND; 409 CART_FULL, CART_STORES_FULL, IDEMPOTENCY_KEY_REUSED or SIGNED_IN_USER_CHANGED; "
+            + "404 ITEM_NOT_FOUND; 409 CHECKOUT_IN_PROGRESS, CART_FULL, CART_STORES_FULL, "
+            + "IDEMPOTENCY_KEY_REUSED or SIGNED_IN_USER_CHANGED; "
             + "503 STORE_UNAVAILABLE (nothing written)")
     public ChangedLineResponse add(@CurrentCustomer CustomerId customerId,
                                    @RequestHeader(name = EXPECTED_USER, required = false) String expectedUser,
@@ -90,7 +92,7 @@ public class CartController {
     }
 
     @PutMapping("/lines/{lineId}")
-    @Operation(summary = "Set the quantity of a line", description = "404 LINE_NOT_FOUND; 409 SIGNED_IN_USER_CHANGED")
+    @Operation(summary = "Set the quantity of a line", description = "404 LINE_NOT_FOUND; 409 CHECKOUT_IN_PROGRESS or SIGNED_IN_USER_CHANGED")
     public ChangedLineResponse setQuantity(@CurrentCustomer CustomerId customerId,
                                            @RequestHeader(name = EXPECTED_USER, required = false) String expectedUser,
                                            @PathVariable String lineId, @RequestBody SetQuantityRequest request) {
@@ -99,7 +101,8 @@ public class CartController {
     }
 
     @DeleteMapping("/lines/{lineId}")
-    @Operation(summary = "Remove a line", description = "200 also when it has gone; 409 SIGNED_IN_USER_CHANGED")
+    @Operation(summary = "Remove a line", description = "200 also when it has gone; 409 CHECKOUT_IN_PROGRESS "
+            + "or SIGNED_IN_USER_CHANGED")
     public CartSummaryResponse remove(@CurrentCustomer CustomerId customerId,
                                       @RequestHeader(name = EXPECTED_USER, required = false) String expectedUser,
                                       @PathVariable String lineId) {
@@ -108,7 +111,7 @@ public class CartController {
 
     @PostMapping("/clear")
     @Operation(summary = "Empty the cart the page shows", description = "200 also when it is empty already; "
-            + "409 CART_CHANGED (nothing removed) or SIGNED_IN_USER_CHANGED")
+            + "409 CHECKOUT_IN_PROGRESS, CART_CHANGED (nothing removed) or SIGNED_IN_USER_CHANGED")
     public CartSummaryResponse clear(@CurrentCustomer CustomerId customerId,
                                      @RequestHeader(name = EXPECTED_USER, required = false) String expectedUser,
                                      @RequestBody ClearCartRequest request) {

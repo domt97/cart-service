@@ -10,6 +10,7 @@ import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.UUID;
 
 import static com.dotran.oms.cart.support.TestItems.item;
@@ -130,6 +131,22 @@ class CartTest {
         assertThat(cart.remove(id)).isEmpty();
         assertThat(cart.getVersion()).isEqualTo(3);
         refused(Refusal.LINE_NOT_FOUND, () -> cart.setQuantity(id, q(1)));
+    }
+
+    @Test
+    @DisplayName("while an order is being placed every change is refused, before anything else is looked at")
+    void beingOrdered() {
+        Item tea = item(store, "TEA");
+        CartLine line = new CartLine(UUID.randomUUID(), tea, q(2), SHOWN);
+        Cart ordered = new Cart(CartId.newCartId(), cart.getCustomerId(), CartStatus.CHECKING_OUT, 7, List.of(line));
+        for (ThrowingCallable call : List.<ThrowingCallable>of(() -> ordered.add(tea, q(1), SHOWN),
+                () -> ordered.setQuantity(line.id(), q(2)), () -> ordered.setQuantity(UUID.randomUUID(), q(1)),
+                () -> ordered.remove(line.id()), () -> ordered.remove(UUID.randomUUID()),
+                () -> ordered.clear(ordered.getId(), 7), () -> ordered.clear(CartId.newCartId(), 1))) {
+            refused(Refusal.CHECKOUT_IN_PROGRESS, call);
+        }
+        assertThat(ordered.getLines()).containsExactly(line);
+        assertThat(ordered.getVersion()).isEqualTo(7);
     }
 
     @Test
