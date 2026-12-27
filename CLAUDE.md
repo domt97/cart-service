@@ -7,8 +7,8 @@ review a change gets: workspace `CLAUDE.md` → *Review policy*. Branches, CI an
 `architecture/delivery.md`.
 
 **State:** ADR 0011, part A, is complete here: the cart, its page and the housekeeping. Of the real checkout (part B) the tables (V2), the
-locked cart, the note, the prices digest and the answers of order-service (they end a checkout) are built. Nothing starts a checkout yet: no code sets
-`CHECKING_OUT`, adds a row to `cart_checkouts` or writes `outbox_events`.
+locked cart, the note, the prices digest, the answers of order-service (they end a checkout) and the job that follows up a checkout without one are built. Nothing
+starts a checkout yet: no code sets `CHECKING_OUT` or adds a row to `cart_checkouts`.
 
 ## Owns
 
@@ -20,13 +20,13 @@ The server cart: at most one live cart per customer, with items of several store
 | `cart_lines` | one row per item (store + SKU) with quantity 1–99, the shopper's note, and the names, photo and price of the time it was added |
 | `cart_add_keys` | the `Idempotency-Key` of each successful add with its content, kept 24 hours |
 | `cart_checkouts` | one row per checkout (cart + version): what was sent, only while it is open because it holds the address, then the outcome |
-| `outbox_events` | transactional outbox; will stay empty, rows are inserted and deleted in one transaction |
+| `outbox_events` | transactional outbox; stays empty, rows are inserted and deleted in one transaction |
 
 `debezium_heartbeat` in the same schema belongs to the connector: `development`'s SQL script creates it, not Flyway.
 
 - `customer_id` is the `sub` of the customer's token (`CustomerId`). Customer-owned data: **no merchant owns a cart**; the
   `merchant_id` of a line only names the store's merchant. A request reads and writes by `customer_id`, or by the id of a cart it read that way; only the
-  housekeeping and the answers of order-service, which name customer, cart and version, come without a customer's token.
+  jobs and the answers of order-service, which name customer, cart and version, come without a customer's token.
 - **One open cart per customer** (`ACTIVE` or `CHECKING_OUT`) is `uk_carts_open` (partial unique index), never a check in code. `uk_carts_live` (`ACTIVE`
   only) is there for instances older than V2 and is dropped later. The insert of a first cart keeps `ON CONFLICT … WHERE status = 'ACTIVE'`: both
   indexes then decide without an error (`OneOpenCartIT`); with the wider predicate `uk_carts_live` would raise one.
@@ -102,9 +102,22 @@ order-service answers every checkout with one final outcome (ADR 0007). `ApplyCh
 - The two dead-letter topics are created at the start only. After a start without Kafka restart the service once Kafka is back: where the broker does not create topics by itself, a
   record that can never work would else be tried for ever and hold up its partition.
 
+## A checkout without an outcome
+`CheckoutJob`, every 10 s on every instance (`app.checkout.job`), so that a lost message never keeps a cart locked. Each run has its own requestId; the two steps are independent:
+- **Send again** (`CheckoutRepository.sendDue`): the same command 1, 2 and 4 minutes after the first time. One SQL statement builds it in the database from `content`
+  (exactly `{delivery, stores}`), writes it to `outbox_events` and sets the next time; a second one deletes it there. So the address never comes back into this service, and a field
+  that this version does not know is sent too. `requestedAt` stays the same, or order-service could not tell how old the command is. Batches of 50, 20 at most.
+- **Ask** (`by-key/expire`), from 11 minutes on, when order-service's 10 minutes for a new command are over: it tells the outcome, or ends the checkout for good. One at a time: take the row and set its next time (1 minute, from
+  15 minutes of age on 5), commit, call without a connection (5 s with the token), apply. `PENDING` changes nothing. No usable answer changes nothing either and
+  **ends the run**, so while order-service is down each run tries one, and one bad row never blocks the others. No question starts later than 30 s after the first one of a run.
+- The answer is read as strictly as a reply (`OrderCheckouts`); applying it is the same use case, so it does not matter which one comes first.
+- Rows are taken with `FOR UPDATE SKIP LOCKED`, only the checkout, never its cart. The database's clock decides.
+- `CHECKOUT_JOB_ENABLED=false` is for an emergency only. It is not the switch of the checkout: a checkout that was started must end.
+- At shutdown the running question is the last one and its answer still counts: `await-termination-period` (22 s) is longer than one can take (21 s). Change them together.
+
 ## Calls to other services
 `POST /internal/v1/store/cart-items` of stores-service (an add and the page) and `POST /internal/v1/inventory/availability` of inventory-service (the page),
-by `ServicesFacts` through `InternalCalls` (`infrastructure/client`):
+by `ServicesFacts` through `InternalCalls` (`infrastructure/client`); `by-key/expire` of order-service by `OrderCheckouts`, only for the job above, through the same `InternalCalls`:
 - **One time limit for the token and the calls together**: an add 1.5 s, the page 2 s with at most 1.5 s per call. Measured to the last byte of the
   body. No retry: the contract says so, and the customer is waiting. On a timeout cancel the future that `sendAsync` returned, never one derived from it.
 - The page sends both calls before it waits for the first. Close every `Call`: that ends one nobody waits for.
@@ -117,7 +130,7 @@ by `ServicesFacts` through `InternalCalls` (`infrastructure/client`):
   starts the 5 s pause.
 - Logs: the reason and the status only.
 
-Port **8108**; actuator on the management port **9108**. It reads two Kafka topics (above) and publishes nothing yet; no `/internal` endpoint of its own. The rest of
+Port **8108**; actuator on the management port **9108**. It reads two Kafka topics and sends `PlaceCheckout` (above); no `/internal` endpoint of its own. The rest of
 the real checkout comes with ADR 0011, part B.
 
 ## Security
@@ -161,15 +174,16 @@ CartServiceApplication        scans com.dotran.oms, minus oms-core's cloud packa
 domain/model                  CheckoutKey, CheckoutOutcome with PlacedOrder and RejectionReason; Cart, CartStatus, CartLine, Item, ItemSnapshot, Quantity, SkuCode, Note, NoteChange, PricesDigest, Texts, CartChange; CartPage from CartFacts, with StoreFlag, LineFlag, CurrencyRules (no Spring)
 domain/exception              CartRefusedException + Refusal, InvalidFieldException
 application/usecase, service  one use case per call; CartTransactions, ExpectedUser
+application/event             PlaceCheckout (the name of the command; the workspace's facts are read from it)
 application/repository        CartRepository, AddKeyRepository, CheckoutRepository, HousekeepingRepository
-application/client            StoreFactsClient (an add), CartFactsClient (the page)
+application/client            StoreFactsClient (an add), CartFactsClient (the page), OrderCheckoutsClient (the job)
 infrastructure/persistence    the adapters (JdbcTemplate), DatabaseFailures
-infrastructure/client         ClientsConfig, ServicesFacts, InternalCalls, the two services' messages
+infrastructure/client         ClientsConfig, ServicesFacts, OrderCheckouts, InternalCalls, the three services' messages
 infrastructure/checkout       CheckoutOutcomeReader (JSON → domain), CheckoutOutcomes (applies, counts, logs)
 infrastructure/message        CheckoutReplyConsumers, CheckoutReplyMessage, KafkaMdc
 infrastructure/rest           api, dto, mapper, exception
 infrastructure/metrics        CartMetrics
-infrastructure/scheduling     HousekeepingJob, OldestOverdueGauge
+infrastructure/scheduling     HousekeepingJob, CheckoutJob, OldestOverdueGauge, OldestCheckoutGauge; a thread for each job and one for the gauges
 infrastructure/logging        Redacted
 infrastructure/security       SecurityConfig, CurrentCustomer and its resolver, CustomerIds, ManagementPortRequestMatcher, denial metrics
 infrastructure/config         JacksonConfig (a number or boolean is never taken as text), JsonOnlyConfig, MessagingConfig (decoder, dead-letter topics), KafkaErrorHandlingConfig
@@ -189,29 +203,30 @@ Besides Spring Boot's own; never an id in a tag:
 | `cart.conflict{reason}` | every 409, by code |
 | `cart.busy` | 503 `CART_BUSY` |
 | `cart.closed{by}` | overdue carts closed: CALL (a customer came back), JOB |
-| `cart.job.failures{step}` | failed steps of the housekeeping |
+| `cart.job.failures{step}` | failed steps of the housekeeping, and SEND_AGAIN and ASK of the checkout job; not a question without an answer (`cart.facts.unknown`) |
 | `cart.overdue.oldest.seconds` | gauge, read once a minute: how long the oldest overdue cart waits for the job; NaN when unknown |
-| `cart.checkout.outcomes{result,via}` | outcomes read: PLACED, REJECTED, DUPLICATE, CONTRADICTION, UNKNOWN, CONTENT_MISMATCH; via REPLY (a message) |
+| `cart.checkout.oldest.seconds` | gauge, read once a minute, also with the job off: age of the oldest open checkout, 0 without one; a locked cart without an open checkout counts from its last activity |
+| `cart.checkout.outcomes{result,via}` | outcomes read: PLACED, REJECTED, DUPLICATE, CONTRADICTION, UNKNOWN, CONTENT_MISMATCH; via REPLY (a message) or ASKED (the job) |
 | `cart.checkout.unknown.reasons{what}` | in applied refusals: CODE (unknown, kept), DETAIL (not readable, left out) |
 | `cart.dead.letters{topic}` | records sent to `<topic>.DLT` |
-| `cart.facts.unknown{source,reason}` | calls to `stores` or `inventory` without a usable answer: NO_TOKEN, TOO_MANY_CALLS, NO_ANSWER_IN_TIME, NOT_REACHABLE, REFUSED (401, 403), FAILED, UNREADABLE_ANSWER, INCOMPLETE_ANSWER, INTERRUPTED |
+| `cart.facts.unknown{source,reason}` | calls to `stores`, `inventory` or `order` without a usable answer: NO_TOKEN, TOO_MANY_CALLS, NO_ANSWER_IN_TIME, NOT_REACHABLE, REFUSED (401, 403), FAILED, UNREADABLE_ANSWER, INCOMPLETE_ANSWER, INTERRUPTED |
 | `cart.service.token.failures{reason}` | failed fetches of the service token |
 | `cart.security.denied{reason}` | MISSING_TOKEN, INVALID_TOKEN, FORBIDDEN, KEYS_UNAVAILABLE |
 | `security.jwks.fetch.failures` | gauge: failed fetches of the signing keys in a row |
 
 Alerts to define with the alert backend (open question 70 in oms-workspace): `security.jwks.fetch.failures` > 0 for 2 min; any
 KEYS_UNAVAILABLE; a spike of INVALID_TOKEN; any REFUSED of `cart.facts.unknown` or `cart.service.token.failures` (a wrong setting, needs
-a person); the other `cart.facts.unknown`, `cart.add{STORE_UNAVAILABLE}` and `cart.busy` rising; `cart.overdue.oldest.seconds` > 1 hour, or NaN for 10 min; `cart.job.failures` rising; any CONTRADICTION or CONTENT_MISMATCH of `cart.checkout.outcomes`; any `cart.dead.letters` (the cart stays locked); 5xx answers rising; `hikaricp.connections.pending` > 0 for 1 min.
+a person); the other `cart.facts.unknown`, `cart.add{STORE_UNAVAILABLE}` and `cart.busy` rising; `cart.overdue.oldest.seconds` > 1 hour, or NaN for 10 min; `cart.job.failures` rising; `cart.checkout.oldest.seconds` > 15 min, or NaN for 10 min; any CONTRADICTION or CONTENT_MISMATCH of `cart.checkout.outcomes`; any `cart.dead.letters` (the cart stays locked until the job asks); 5xx answers rising; `hikaricp.connections.pending` > 0 for 1 min.
 
 ## Tests
 - `./gradlew test`: no Docker. `ApplicationConfigTest` pins the committed settings, `SecuritySliceTest` the chains and
   `ErrorAnswersSliceTest` the shared error answers, because the integration job is not a required check. `CartTest`, `CartPageTest` and `PricesDigestTest` the rules, `InternalCallsTest` the calls against a real HTTP server, `CheckoutReplyConsumersTest` the replies against copies of the contracts (`src/test/resources/contracts`),
   `CartControllerSliceTest` the contract's answers and their order.
 - `./gradlew integrationTest` (Docker): `support/PostgresIT` starts the whole application on random ports with one Postgres 16
-  container, `TokenIssuer`, which signs real tokens as Keycloak would, and `OtherServices`, a stand-in for stores-service and inventory-service. The job is off there; `HousekeepingIT` calls the steps, and checks the indexes with Postgres's own counters. `CartLinesIT` (the
+  container, `TokenIssuer`, which signs real tokens as Keycloak would, and `OtherServices`, a stand-in for the three services. The jobs are off there; `HousekeepingIT` calls the steps, and checks the indexes with Postgres's own counters. `CartLinesIT` (the
   contract end to end, two customers, the 7 days), `CartPageIT`, `CartRaceIT` (the races of `flows/cart.md`, the other side held open),
   `ConnectionUseIT`, `LogSecrecyIT` (root at TRACE). `CartTablesIT` (V1 and V2, the constraints by name), `CheckoutMigrationIT` (V2 on existing carts, with V1's statements), `OneOpenCartIT`,
-  `CheckoutOutcomeIT` (each outcome with its races). `support/KafkaIT` adds a real Kafka (`apache/kafka-native`) and switches the listeners on, which are off elsewhere: `CheckoutRepliesIT`,
+  `CheckoutOutcomeIT` (each outcome with its races), `CheckoutFollowUpIT` (the times, the command against its contract, each answer of order-service). `support/KafkaIT` adds a real Kafka (`apache/kafka-native`) and switches the listeners on, which are off elsewhere: `CheckoutRepliesIT`,
   `ReplyLogSecrecyIT`; `WithoutKafkaIT` starts without a broker.
   `ClosedServiceIT` (what each port answers without and with a real token, the guard on real requests), `BrokenConnectionIT`. Random ports are a
   stated exception to sa-testing-strategy rule 8: MockMvc cannot show two ports.
@@ -229,7 +244,7 @@ Branch **from `develop`** (`feature/…`, `fix/…`), PR **into `develop`**. Nev
   (its `docs/local-apps.md`). A setting with a `localhost` default needs its container address in that repo's `docker-compose.apps.yml`.
 - Elsewhere `OMS_SECURITY_ISSUER_URI` and `OMS_SECURITY_JWK_SET_URI` are required (no default), and `DB_URL` (with
   `currentSchema=cart`), `DB_USER`, `DB_PASSWORD`,
-  `STORES_SERVICE_URL`, `INVENTORY_SERVICE_URL`, `OMS_SERVICE_TOKEN_URI`, `CART_SERVICE_CLIENT_SECRET`. A missing one stops the start and is named.
+  `STORES_SERVICE_URL`, `INVENTORY_SERVICE_URL`, `ORDER_SERVICE_URL`, `OMS_SERVICE_TOKEN_URI`, `CART_SERVICE_CLIENT_SECRET`. A missing one stops the start and is named.
   **Not so `KAFKA_BOOTSTRAP_SERVERS`**: without it the service looks for Kafka on `localhost:9092`, seems healthy and hears no answer. `KAFKA_DLT_REPLICAS` (1) is 3 in production.
 
 ## Pitfalls

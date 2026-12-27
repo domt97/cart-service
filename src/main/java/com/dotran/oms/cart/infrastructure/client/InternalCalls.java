@@ -93,6 +93,12 @@ class InternalCalls {
         unknown(Unknown.INCOMPLETE_ANSWER, 200);
     }
 
+    /** The answer cannot be used: this field is wrong. */
+    void unreadable(String field) {
+        unknown(Unknown.UNREADABLE_ANSWER, 200);
+        log.warn("The answer of {} is wrong in: {}", service, field);
+    }
+
     private <T> Call<T> notSent(Unknown reason) {
         unknown(reason, null);
         return new Call<>(null, null, null, 0);

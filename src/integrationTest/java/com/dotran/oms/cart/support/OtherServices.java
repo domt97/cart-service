@@ -11,12 +11,15 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 
-/** Stands in for stores-service ({@code cart-items}), inventory-service ({@code availability}) and for the identity provider's token endpoint. */
+/** Stands in for stores-service ({@code cart-items}), inventory-service ({@code availability}), order-service ({@code by-key/expire}) and for the identity provider's token endpoint. */
 public final class OtherServices {
 
     public static final String SERVICE_TOKEN = "ZQSERVICETOKEN";
@@ -30,6 +33,9 @@ public final class OtherServices {
     private volatile boolean storesDown;
     private volatile boolean inventoryDown;
     private volatile Runnable beforeStoresAnswer = () -> { };
+    /** What order-service was asked: the customer in the path, then the body. */
+    public final List<String> asked = new CopyOnWriteArrayList<>();
+    private volatile Function<JsonNode, JsonNode> orderAnswer = key -> null;
 
     private record Sold(TestItem item, BigDecimal price) {
     }
@@ -49,6 +55,7 @@ public final class OtherServices {
                 .put("access_token", SERVICE_TOKEN).put("expires_in", 300)));
         server.createContext("/internal/v1/store/cart-items", this::cartItems);
         server.createContext("/internal/v1/inventory/availability", this::availability);
+        server.createContext("/internal/v1/order/customers/", this::expire);
         server.start();
     }
 
@@ -64,6 +71,22 @@ public final class OtherServices {
         storesDown = false;
         inventoryDown = false;
         beforeStoresAnswer = () -> { };
+        asked.clear();
+        orderAnswer = key -> null;
+    }
+
+    /** Asked with the key; null: 503. */
+    public void orderAnswers(Function<JsonNode, JsonNode> answer) {
+        orderAnswer = answer;
+    }
+
+    private void expire(HttpExchange exchange) throws IOException {
+        JsonNode key = JSON.readTree(exchange.getRequestBody());
+        asked.add(exchange.getRequestURI().getPath().split("/")[5] + " " + key.get("cartId").asText() + " " + key.get("cartVersion"));
+        boolean allowed = ("Bearer " + SERVICE_TOKEN).equals(exchange.getRequestHeaders().getFirst("Authorization"))
+                && exchange.getRequestURI().getPath().endsWith("/checkouts/by-key/expire");
+        JsonNode answer = allowed ? orderAnswer.apply(key) : null;
+        answer(exchange, answer == null ? 503 : 200, answer == null ? JSON.createObjectNode() : answer);
     }
 
     /** From now on the store sells the item at this price. */

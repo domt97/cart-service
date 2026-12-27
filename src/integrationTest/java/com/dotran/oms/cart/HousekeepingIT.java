@@ -1,6 +1,7 @@
 package com.dotran.oms.cart;
 
 import com.dotran.oms.cart.application.repository.CartRepository;
+import com.dotran.oms.cart.application.repository.CheckoutRepository;
 import com.dotran.oms.cart.application.repository.HousekeepingRepository;
 import com.dotran.oms.cart.application.usecase.HousekeepingUseCase;
 import com.dotran.oms.cart.application.usecase.HousekeepingUseCase.Step;
@@ -31,6 +32,8 @@ class HousekeepingIT extends PostgresIT {
     private HousekeepingRepository repository;
     @Autowired
     private CartRepository carts;
+    @Autowired
+    private CheckoutRepository checkoutRepository;
     @Autowired
     private PlatformTransactionManager manager;
     @Autowired
@@ -205,6 +208,9 @@ class HousekeepingIT extends PostgresIT {
         keys(600, "30 hours");
         checkouts("1 hour", 1);
         jdbc.update("UPDATE cart_checkouts SET decided_at = now() - interval '800 hours' WHERE cart_id IN (SELECT id FROM carts LIMIT 600)");
+        jdbc.update("INSERT INTO cart_checkouts (cart_id, cart_version, customer_id, status, content, requested_at, attempts, next_action_at) "
+                + "SELECT id, 1000, customer_id, 'PLACING', '{}', now() - n % 2 * interval '18 minutes' - interval '2 minutes', 1, now() "
+                + "FROM (SELECT id, customer_id, row_number() OVER () AS n FROM carts LIMIT 400) c");
         jdbc.execute("ANALYZE carts, cart_lines, cart_add_keys, cart_checkouts");
         CustomerId someone = CustomerId.of(jdbc.queryForObject("SELECT customer_id FROM carts WHERE status = 'ACTIVE' LIMIT 1",
                 UUID.class));
@@ -221,6 +227,8 @@ class HousekeepingIT extends PostgresIT {
         uses("ix_carts_closed", false, () -> repository.deleteClosedCarts(100));
         uses("ix_cart_add_keys_created", false, () -> repository.deleteAddKeys(500));
         uses("ix_cart_checkouts_decided", false, () -> repository.deleteDecidedCheckouts(500));
+        uses("ix_cart_checkouts_due", false, () -> assertThat(checkoutRepository.sendDue(50)).isEqualTo(50));
+        uses("ix_cart_checkouts_due", false, () -> assertThat(checkoutRepository.takeNextToAsk()).isPresent());
     }
 
     /** By Postgres's own counters, for the very SQL of the service. */

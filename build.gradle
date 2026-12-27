@@ -90,6 +90,7 @@ testing {
 				implementation 'org.testcontainers:postgresql'
 				implementation 'org.testcontainers:kafka'
 				implementation 'org.testcontainers:junit-jupiter'
+				implementation 'com.networknt:json-schema-validator:1.5.7'
 				runtimeOnly 'org.junit.platform:junit-platform-launcher'
 			}
 			targets {

@@ -49,6 +49,17 @@ public class ClientsConfig {
                 calls("inventory", inventoryProperties, serviceToken, metrics));
     }
 
+    @Bean
+    @ConfigurationProperties("app.clients.order")
+    ServiceProperties orderProperties() {
+        return new ServiceProperties();
+    }
+
+    @Bean
+    OrderCheckouts orderCheckouts(ServiceProperties orderProperties, ServiceTokenClient serviceToken, CartMetrics metrics) {
+        return new OrderCheckouts(serviceToken, calls("order", orderProperties, serviceToken, metrics));
+    }
+
     private static InternalCalls calls(String service, ServiceProperties properties, ServiceTokenClient serviceToken,
                                        CartMetrics metrics) {
         return new InternalCalls(service, properties.address("app.clients." + service + ".base-url"),
