@@ -30,6 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         "management.server.port=0",
         // The tests call the jobs themselves.
         "app.housekeeping.enabled=false", "app.housekeeping.gauge-interval=PT1H",
+        "app.checkout.job.enabled=false",
         // On only in KafkaIT.
         "app.checkout.replies.enabled=false"
 })
@@ -57,6 +58,7 @@ public abstract class PostgresIT {
         registry.add("oms.security.jwk-set-uri", () -> ISSUER.issuer() + "/certs");
         registry.add("app.clients.stores.base-url", OTHERS::url);
         registry.add("app.clients.inventory.base-url", OTHERS::url);
+        registry.add("app.clients.order.base-url", OTHERS::url);
         registry.add("app.clients.service-token.uri", () -> OTHERS.url() + "/token");
         registry.add("app.clients.service-token.client-secret", () -> "ZQSECRET");
     }

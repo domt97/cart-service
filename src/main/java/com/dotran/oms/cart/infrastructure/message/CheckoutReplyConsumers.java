@@ -13,7 +13,6 @@ import com.dotran.oms.core.logging.MdcPropagation;
 import com.dotran.oms.core.logging.MdcScope;
 import com.dotran.oms.core.message.OutboxPayloadDecoder;
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -21,7 +20,6 @@ import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 
 import java.util.UUID;
-import java.util.stream.StreamSupport;
 
 /**
  * order-service's final outcomes of the checkouts (ADR 0007), key cartId. Each only reads the record and applies it, which is safe to
@@ -31,8 +29,6 @@ import java.util.stream.StreamSupport;
 @Component
 @RequiredArgsConstructor
 public class CheckoutReplyConsumers {
-
-    private static final String CONTENT_MISMATCH = "CONTENT_MISMATCH";
 
     private final OutboxPayloadDecoder decoder;
     private final CheckoutOutcomes outcomes;
@@ -68,7 +64,7 @@ public class CheckoutReplyConsumers {
                     CheckoutOutcomeReader.version(message.cartVersion(), "cartVersion"));
             if ("CheckoutPlaced".equals(type)) {
                 outcomes.apply(key, CheckoutOutcomeReader.placed(checkoutId(message), message.orders()), Via.REPLY);
-            } else if (isMismatch(message)) {
+            } else if (CheckoutOutcomeReader.isNoOutcome(message.checkoutId(), message.reasons())) {
                 outcomes.contentMismatch(key, Via.REPLY);
             } else {
                 Read refused = CheckoutOutcomeReader.rejected(checkoutId(message), message.reasons());
@@ -79,12 +75,5 @@ public class CheckoutReplyConsumers {
 
     private static UUID checkoutId(CheckoutReplyMessage message) {
         return CheckoutOutcomeReader.uuid(message.checkoutId(), "checkoutId");
-    }
-
-    /** order-service leaves the checkoutId out only then; the code is looked at too, in case that ever changes. */
-    private static boolean isMismatch(CheckoutReplyMessage message) {
-        JsonNode reasons = message.reasons();
-        return message.checkoutId() == null || message.checkoutId().isNull() || reasons != null && StreamSupport
-                .stream(reasons.spliterator(), false).anyMatch(reason -> CONTENT_MISMATCH.equals(CheckoutOutcomeReader.text(reason.get("code"))));
     }
 }

@@ -1,6 +1,7 @@
 package com.dotran.oms.cart.infrastructure.metrics;
 
 import com.dotran.oms.cart.application.usecase.ApplyCheckoutOutcomeUseCase;
+import com.dotran.oms.cart.application.usecase.FollowUpCheckoutsUseCase;
 import com.dotran.oms.cart.application.usecase.HousekeepingUseCase;
 import com.dotran.oms.cart.domain.exception.Refusal;
 import com.dotran.oms.core.rest.client.ServiceTokenFailureListener;
@@ -68,12 +69,25 @@ public class CartMetrics {
     }
 
     public void jobFailed(HousekeepingUseCase.Step step) {
-        registry.counter("cart.job.failures", "step", step.name()).increment();
+        jobFailed(step.name());
+    }
+
+    public void jobFailed(FollowUpCheckoutsUseCase.Step step) {
+        jobFailed(step.name());
+    }
+
+    private void jobFailed(String step) {
+        registry.counter("cart.job.failures", "step", step).increment();
     }
 
     /** @param seconds read at every scrape; NaN when it is not known */
     public void oldestOverdue(Supplier<Number> seconds) {
         Gauge.builder("cart.overdue.oldest.seconds", seconds).register(registry);
+    }
+
+    /** @param seconds as above */
+    public void oldestCheckout(Supplier<Number> seconds) {
+        Gauge.builder("cart.checkout.oldest.seconds", seconds).register(registry);
     }
 
     public void checkoutOutcome(ApplyCheckoutOutcomeUseCase.Result result, Via via) {

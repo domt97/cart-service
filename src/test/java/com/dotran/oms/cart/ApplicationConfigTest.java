@@ -101,15 +101,20 @@ class ApplicationConfigTest {
         assertProperties(Map.of("app.clients.service-token.client-id", "cart-service",
                 "app.clients.service-token.call-timeout", "PT1S", "app.clients.service-token.retry-pause", "PT5S",
                 "app.clients.service-token.connect-timeout", "PT0.5S", "app.clients.stores.connect-timeout", "PT0.5S",
-                "app.clients.inventory.connect-timeout", "PT0.5S"));
+                "app.clients.inventory.connect-timeout", "PT0.5S", "app.clients.order.connect-timeout", "PT0.5S"));
     }
 
     @Test
-    @DisplayName("the jobs are on, every 5 minutes, with a thread left for the gauge")
+    @DisplayName("the jobs are on, with a thread each and one for the gauges, and a running question has 22 s to end")
     void housekeeping() {
         assertProperties(Map.of("app.housekeeping.enabled", "true", "app.housekeeping.interval", "PT5M",
-                "app.housekeeping.gauge-interval", "PT1M", "spring.task.scheduling.pool.size", "2",
-                "spring.task.scheduling.shutdown.await-termination", "true"));
+                "app.housekeeping.gauge-interval", "PT1M", "spring.task.scheduling.pool.size", "3",
+                "spring.task.scheduling.shutdown.await-termination", "true",
+                "spring.task.scheduling.shutdown.await-termination-period", "22s",
+                "app.checkout.job.enabled", "true", "app.checkout.job.interval", "PT10S"));
+        assertProperties(Map.of("app.checkout.job.enabled", "true", "app.clients.order.base-url", "http://localhost:8068"),
+                "spring.profiles.active=localdev");
+        assertProperties(Map.of("app.checkout.job.enabled", "false"), "CHECKOUT_JOB_ENABLED=false");
         assertProperties(Map.of("app.housekeeping.enabled", "false"), "HOUSEKEEPING_ENABLED=false");
     }
 

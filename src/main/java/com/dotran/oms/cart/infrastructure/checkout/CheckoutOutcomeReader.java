@@ -18,6 +18,7 @@ import lombok.experimental.UtilityClass;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.StreamSupport;
 
 /**
  * order-service's outcome of a checkout → the domain. The orders are strict: the customer sees them. The reasons are not: a refusal
@@ -25,6 +26,8 @@ import java.util.UUID;
  */
 @UtilityClass
 public class CheckoutOutcomeReader {
+
+    private static final String CONTENT_MISMATCH = "CONTENT_MISMATCH";
 
     /** @param dropped details of the reasons that could not be read and are left out */
     public record Read(CheckoutOutcome outcome, int dropped) {
@@ -46,6 +49,15 @@ public class CheckoutOutcomeReader {
             }
         }
         return new Read(new Placed(checkoutId, read), 0);
+    }
+
+    /**
+     * This refusal says only that order-service holds other content under the key, not how that checkout ends. The {@code checkoutId} is
+     * left out only then; the code is looked at too, in case that ever changes.
+     */
+    public static boolean isNoOutcome(JsonNode checkoutId, JsonNode reasons) {
+        return checkoutId == null || checkoutId.isNull() || reasons != null && StreamSupport.stream(reasons.spliterator(), false)
+                .anyMatch(reason -> CONTENT_MISMATCH.equals(text(reason.get("code"))));
     }
 
     public static Read rejected(UUID checkoutId, JsonNode reasons) {

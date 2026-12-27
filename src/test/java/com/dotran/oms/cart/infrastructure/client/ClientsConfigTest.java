@@ -1,6 +1,7 @@
 package com.dotran.oms.cart.infrastructure.client;
 
 import com.dotran.oms.cart.application.client.CartFactsClient;
+import com.dotran.oms.cart.application.client.OrderCheckoutsClient;
 import com.dotran.oms.cart.application.client.StoreFactsClient;
 import com.dotran.oms.cart.support.TestMetrics;
 import org.junit.jupiter.api.DisplayName;
@@ -18,7 +19,7 @@ class ClientsConfigTest {
 
     private static final String[] ALL = {"STORES_SERVICE_URL=http://stores:8048", "CART_SERVICE_CLIENT_SECRET=ZQSECRET",
             "OMS_SERVICE_TOKEN_URI=http://idp/token",
-            "INVENTORY_SERVICE_URL=http://inventory:8058"};
+            "INVENTORY_SERVICE_URL=http://inventory:8058", "ORDER_SERVICE_URL=http://order:8068"};
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withInitializer(new ConfigDataApplicationContextInitializer())
@@ -29,7 +30,7 @@ class ClientsConfigTest {
     @DisplayName("each missing setting stops the start and is named, without a value")
     void missing() {
         String[] names = {"app.clients.stores.base-url", "app.clients.service-token.client-secret",
-                "app.clients.service-token.uri", "app.clients.inventory.base-url"};
+                "app.clients.service-token.uri", "app.clients.inventory.base-url", "app.clients.order.base-url"};
         for (int i = 0; i < ALL.length; i++) {
             String[] others = ALL.clone();
             others[i] = "UNUSED=1";
@@ -44,10 +45,10 @@ class ClientsConfigTest {
     }
 
     @Test
-    @DisplayName("starts with the four settings, and in localdev without any")
+    @DisplayName("starts with the five settings, and in localdev without any")
     void complete() {
         runner.withPropertyValues(ALL).run(context -> assertThat(context).hasSingleBean(StoreFactsClient.class)
-                .hasSingleBean(CartFactsClient.class));
+                .hasSingleBean(CartFactsClient.class).hasSingleBean(OrderCheckoutsClient.class));
         runner.withPropertyValues("spring.profiles.active=localdev")
                 .run(context -> assertThat(context).hasSingleBean(StoreFactsClient.class));
     }

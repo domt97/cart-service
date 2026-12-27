@@ -1,9 +1,9 @@
 # The image of cart-service: a jar that is already built, on a Java 17 runtime.
 #   ./gradlew bootJar && docker build -t oms/cart-service:local .
 # The jar is built outside, so no GitHub Packages token gets near an image and a local build uses ../oms-core (ADR 0005).
-# No profile is active by default. The jar carries local defaults for the database: they are used silently when not set. The others stop the start.
+# No profile is active by default. The jar carries local defaults for the database and Kafka: they are used silently when not set. The others stop the start.
 # A real environment must set (and pin a fuller tag than 17-jre):
-#   DB_URL, DB_USER, DB_PASSWORD, STORES_SERVICE_URL, INVENTORY_SERVICE_URL
+#   DB_URL, DB_USER, DB_PASSWORD, STORES_SERVICE_URL, INVENTORY_SERVICE_URL, ORDER_SERVICE_URL, KAFKA_BOOTSTRAP_SERVERS
 #   OMS_SECURITY_ISSUER_URI, OMS_SECURITY_JWK_SET_URI, OMS_SERVICE_TOKEN_URI, CART_SERVICE_CLIENT_SECRET
 
 FROM eclipse-temurin:17-jre AS layers
