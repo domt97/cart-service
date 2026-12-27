@@ -1,5 +1,6 @@
 package com.dotran.oms.cart.infrastructure.web;
 
+import com.dotran.oms.cart.infrastructure.rest.api.CheckoutController;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletException;
@@ -28,8 +29,8 @@ import java.util.Set;
  *   <li>{@code Cache-Control: no-store} on every answer (what a customer buys);</li>
  *   <li>a POST or PUT that is not {@code application/json} → 415: a form body could become request parameters, which are easily
  *       logged ({@code spring.mvc.formcontent.filter.enabled: false} is the second defence);</li>
- *   <li>a POST or PUT body above {@value #MAX_BODY} bytes → 413: by {@code Content-Length}, or for a chunked body by reading at
- *       most {@value #MAX_BODY} + 1 bytes here (the rest is never read).</li>
+ *   <li>a POST or PUT body above {@value #MAX_BODY} bytes ({@value #MAX_CHECKOUT_BODY} for the checkout, which has an address) → 413: by
+ *       {@code Content-Length}, or for a chunked body by reading at most one byte more here (the rest is never read).</li>
  * </ul>
  * A DELETE passes without a content type: no handler reads its body.
  * The error body is written here (not {@code sendError}, which would run the error page with the request).
@@ -39,6 +40,8 @@ import java.util.Set;
 public class RequestGuardFilter extends OncePerRequestFilter {
 
     static final int MAX_BODY = 4096;
+    /** Room for every field at its limit with each character escaped, about 15 KB. */
+    static final int MAX_CHECKOUT_BODY = 16384;
     private static final Set<String> WITH_BODY = Set.of("POST", "PUT");
 
     @Override
@@ -69,8 +72,9 @@ public class RequestGuardFilter extends OncePerRequestFilter {
                     "Content-Type must be application/json", request.getRequestURI());
             return;
         }
+        int max = CheckoutController.PATH.equals(decodedPath(request)) ? MAX_CHECKOUT_BODY : MAX_BODY;
         long length = request.getContentLengthLong();
-        if (length > MAX_BODY) {
+        if (length > max) {
             write(response, HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE, "PAYLOAD_TOO_LARGE",
                     "Request body too large", request.getRequestURI());
             return;
@@ -79,8 +83,8 @@ public class RequestGuardFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
             return;
         }
-        byte[] body = readAtMost(request.getInputStream(), MAX_BODY + 1);
-        if (body.length > MAX_BODY) {
+        byte[] body = readAtMost(request.getInputStream(), max + 1);
+        if (body.length > max) {
             write(response, HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE, "PAYLOAD_TOO_LARGE",
                     "Request body too large", request.getRequestURI());
             return;
@@ -122,7 +126,7 @@ public class RequestGuardFilter extends OncePerRequestFilter {
                 + ",\"error\":\"" + message + "\",\"path\":\"" + safePath + "\",\"code\":\"" + code + "\"}");
     }
 
-    /** The request with its body already read (chunked, at most {@value #MAX_BODY} bytes). */
+    /** The request with its body already read (chunked, within the limit). */
     static final class BufferedBodyRequest extends HttpServletRequestWrapper {
 
         private final byte[] body;

@@ -173,6 +173,18 @@ class CartTest {
     }
 
     @Test
+    @DisplayName("only the cart and version the page shows can be ordered; one that is being ordered says so, whatever is asked for")
+    void canBeOrdered() {
+        cart.add(item(store, "TEA"), q(1), SHOWN);
+        cart.checkCanBeOrdered(cart.getId(), 1);
+        refused(Refusal.CART_CHANGED, () -> cart.checkCanBeOrdered(cart.getId(), 0));
+        refused(Refusal.CART_CHANGED, () -> cart.checkCanBeOrdered(CartId.newCartId(), 1));
+        Cart ordered = new Cart(cart.getId(), cart.getCustomerId(), CartStatus.CHECKING_OUT, 1, cart.getLines());
+        refused(Refusal.CHECKOUT_IN_PROGRESS, () -> ordered.checkCanBeOrdered(cart.getId(), 1));
+        refused(Refusal.CHECKOUT_IN_PROGRESS, () -> ordered.checkCanBeOrdered(CartId.newCartId(), 0));
+    }
+
+    @Test
     @DisplayName("clear removes only what the page showed: another cart or version is refused, an empty cart is fine")
     void clear() {
         assertThat(cart.clear(CartId.newCartId(), 9)).isEmpty();

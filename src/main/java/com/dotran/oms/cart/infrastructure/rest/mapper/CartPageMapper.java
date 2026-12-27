@@ -46,7 +46,7 @@ public class CartPageMapper {
     }
 
     /** 120000.00 as 120000, and never as 1.2E+5. */
-    private static BigDecimal plain(BigDecimal amount) {
+    static BigDecimal plain(BigDecimal amount) {
         if (amount == null) {
             return null;
         }

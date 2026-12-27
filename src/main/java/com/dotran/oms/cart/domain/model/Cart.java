@@ -92,11 +92,15 @@ public class Cart {
         if (lines.isEmpty()) {
             return Optional.empty();
         }
-        if (!id.equals(shown) || version != shownVersion) {
-            throw new CartRefusedException(Refusal.CART_CHANGED);
-        }
+        checkIsShown(shown, shownVersion);
         lines.clear();
         return changed(new CartChange.AllLinesRemoved());
+    }
+
+    /** @throws CartRefusedException when it is being ordered already, or is not the cart and version the page shows */
+    public void checkCanBeOrdered(CartId shown, long shownVersion) {
+        checkNotBeingOrdered();
+        checkIsShown(shown, shownVersion);
     }
 
     public Optional<CartLine> line(UUID lineId) {
@@ -111,6 +115,12 @@ public class Cart {
     private void checkNotBeingOrdered() {
         if (status == CartStatus.CHECKING_OUT) {
             throw new CartRefusedException(Refusal.CHECKOUT_IN_PROGRESS);
+        }
+    }
+
+    private void checkIsShown(CartId shown, long shownVersion) {
+        if (!id.equals(shown) || version != shownVersion) {
+            throw new CartRefusedException(Refusal.CART_CHANGED);
         }
     }
 

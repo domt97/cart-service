@@ -90,6 +90,18 @@ public class CartMetrics {
         Gauge.builder("cart.checkout.oldest.seconds", seconds).register(registry);
     }
 
+    public void checkoutAnswered(boolean repeated) {
+        checkoutRequest(repeated ? "REPEATED" : "STARTED");
+    }
+
+    public void checkoutRefused(Refusal refusal) {
+        checkoutRequest(refusal.name());
+    }
+
+    private void checkoutRequest(String result) {
+        registry.counter("cart.checkout.requests", "result", result).increment();
+    }
+
     public void checkoutOutcome(ApplyCheckoutOutcomeUseCase.Result result, Via via) {
         checkoutOutcome(result.name(), via);
     }

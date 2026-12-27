@@ -282,17 +282,17 @@ class CartControllerSliceTest {
 
     @ParameterizedTest
     @EnumSource(Refusal.class)
-    @DisplayName("each refusal has its status and code; a 503 says when to try again")
+    @DisplayName("each refusal has its status and code; a 503 says when to try again, but not while checkouts are off")
     void refusals(Refusal refusal) throws Exception {
         when(addLine.add(any())).thenThrow(new CartRefusedException(refusal));
         int expected = switch (refusal) {
             case ITEM_NOT_FOUND, LINE_NOT_FOUND -> 404;
-            case STORE_UNAVAILABLE, CART_BUSY -> 503;
+            case STORE_UNAVAILABLE, CART_BUSY, PRICE_UNKNOWN, CHECKOUT_NOT_OPEN -> 503;
             default -> 409;
         };
         mvc.perform(add(addBody("1")).header("Accept", "text/html")).andExpect(status().is(expected))
                 .andExpect(jsonPath("$.code").value(refusal.name()))
-                .andExpect(expected == 503 ? header().string("Retry-After", "1") : header().doesNotExist("Retry-After"));
+                .andExpect(expected == 503 && refusal != Refusal.CHECKOUT_NOT_OPEN ? header().string("Retry-After", "1") : header().doesNotExist("Retry-After"));
         assertThat(registry.counter("cart.add", "result", refusal.name()).count()).isEqualTo(1);
     }
 }

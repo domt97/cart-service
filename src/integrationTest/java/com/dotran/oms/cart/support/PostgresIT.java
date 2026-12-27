@@ -107,7 +107,7 @@ public abstract class PostgresIT {
         return source;
     }
 
-    /** What the checkout will do when it starts: the customer's cart is being ordered. */
+    /** The customer's cart is being ordered, without the rest of a checkout. */
     protected void startOrdering(CartClient customer) {
         assertThat(jdbc.update("UPDATE carts SET status = 'CHECKING_OUT' WHERE customer_id = ? AND status = 'ACTIVE'", customer.id))
                 .isEqualTo(1);
@@ -121,6 +121,22 @@ public abstract class PostgresIT {
                 + "now() + interval '1 minute' FROM carts WHERE customer_id = ? AND status = 'CHECKING_OUT'", customer.id);
         return jdbc.queryForObject("SELECT id, version FROM carts WHERE customer_id = ? AND status = 'CHECKING_OUT'", (row, n) ->
                 new CheckoutKey(CustomerId.of(customer.id), CartId.of(row.getObject("id", UUID.class)), row.getLong("version")), customer.id);
+    }
+
+    /** Keeps in table {@code sent} what Debezium would read from the log: the outbox itself is empty after each commit. */
+    protected void recordSends() {
+        jdbc.execute("CREATE TABLE sent (n serial, id uuid, customer_id uuid, aggregate_type text, aggregate_id uuid, event_type text, "
+                + "payload jsonb, correlation_context jsonb)");
+        jdbc.execute("CREATE FUNCTION record_sent() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO sent (id, customer_id, "
+                + "aggregate_type, aggregate_id, event_type, payload, correlation_context) VALUES (NEW.id, NEW.customer_id, "
+                + "NEW.aggregate_type, NEW.aggregate_id, NEW.event_type, NEW.payload, NEW.correlation_context); RETURN NULL; END $$");
+        jdbc.execute("CREATE TRIGGER record_sent AFTER INSERT ON outbox_events FOR EACH ROW EXECUTE FUNCTION record_sent()");
+    }
+
+    protected void stopRecording() {
+        jdbc.execute("DROP TRIGGER record_sent ON outbox_events");
+        jdbc.execute("DROP FUNCTION record_sent()");
+        jdbc.execute("DROP TABLE sent");
     }
 
     protected static int update(Connection other, String sql, Object... args) throws SQLException {

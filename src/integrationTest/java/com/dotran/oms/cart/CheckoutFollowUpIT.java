@@ -74,22 +74,14 @@ class CheckoutFollowUpIT extends PostgresIT {
     @Autowired
     private DataSource dataSource;
 
-    /** Keeps what Debezium would read from the log: the table itself is empty after each commit. */
     @BeforeEach
-    void recordSends() {
-        jdbc.execute("CREATE TABLE sent (n serial, id uuid, customer_id uuid, aggregate_type text, aggregate_id uuid, event_type text, "
-                + "payload jsonb, correlation_context jsonb)");
-        jdbc.execute("CREATE FUNCTION record_sent() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO sent (id, customer_id, "
-                + "aggregate_type, aggregate_id, event_type, payload, correlation_context) VALUES (NEW.id, NEW.customer_id, "
-                + "NEW.aggregate_type, NEW.aggregate_id, NEW.event_type, NEW.payload, NEW.correlation_context); RETURN NULL; END $$");
-        jdbc.execute("CREATE TRIGGER record_sent AFTER INSERT ON outbox_events FOR EACH ROW EXECUTE FUNCTION record_sent()");
+    void record() {
+        recordSends();
     }
 
     @AfterEach
     void drop() {
-        jdbc.execute("DROP TRIGGER record_sent ON outbox_events");
-        jdbc.execute("DROP FUNCTION record_sent()");
-        jdbc.execute("DROP TABLE sent");
+        stopRecording();
     }
 
     private CheckoutJob job() {
