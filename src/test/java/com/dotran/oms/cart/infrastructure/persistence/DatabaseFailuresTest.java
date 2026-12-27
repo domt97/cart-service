@@ -36,6 +36,24 @@ class DatabaseFailuresTest {
         assertThat(DatabaseFailures.isBusy(withState(state))).isFalse();
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"53300", "57P01", "57P02", "57P03", "08001", "08006", "53100", "53200", "58030"})
+    @DisplayName("no connection, a lost one, no room, memory or I/O: the server is the problem, not the work")
+    void server(String state) {
+        assertThat(DatabaseFailures.isServerFailure(withState(state))).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"55P03", "40P01", "40001", "57014", "23505"})
+    @DisplayName("a timeout, a deadlock or a broken constraint is not the server's problem")
+    void work(String state) {
+        assertThat(DatabaseFailures.isServerFailure(withState(state))).isFalse();
+        assertThat(DatabaseFailures.isServerFailure(new TransactionTimedOutException("x"))).isFalse();
+        assertThat(DatabaseFailures.isBusy(withState("53100"))).as("a full disk is a fault for a customer").isFalse();
+        assertThat(DatabaseFailures.isServerFailure(new CannotCreateTransactionException("x"))).isTrue();
+        assertThat(DatabaseFailures.isServerFailure(new TransactionSystemException("rollback", new SQLException("closed")))).isTrue();
+    }
+
     @Test
     @DisplayName("no connection, a deadline and a rollback on a closed connection are busy; anything else without a state is a fault")
     void withoutState() {

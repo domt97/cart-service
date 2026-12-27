@@ -1,5 +1,6 @@
 package com.dotran.oms.cart.infrastructure.metrics;
 
+import com.dotran.oms.cart.application.usecase.ApplyCheckoutOutcomeUseCase;
 import com.dotran.oms.cart.application.usecase.HousekeepingUseCase;
 import com.dotran.oms.cart.domain.exception.Refusal;
 import com.dotran.oms.core.rest.client.ServiceTokenFailureListener;
@@ -17,6 +18,14 @@ public class CartMetrics {
 
     /** Who closed an overdue cart. */
     public enum ClosedBy { CALL, JOB }
+
+    /** How an outcome of order-service came. */
+    public enum Via {
+        /** Its message. */
+        REPLY,
+        /** The answer to our question. */
+        ASKED
+    }
 
     /** Why the facts of another service are not known. */
     public enum Unknown {
@@ -65,6 +74,28 @@ public class CartMetrics {
     /** @param seconds read at every scrape; NaN when it is not known */
     public void oldestOverdue(Supplier<Number> seconds) {
         Gauge.builder("cart.overdue.oldest.seconds", seconds).register(registry);
+    }
+
+    public void checkoutOutcome(ApplyCheckoutOutcomeUseCase.Result result, Via via) {
+        checkoutOutcome(result.name(), via);
+    }
+
+    public void contentMismatch(Via via) {
+        checkoutOutcome("CONTENT_MISMATCH", via);
+    }
+
+    private void checkoutOutcome(String result, Via via) {
+        registry.counter("cart.checkout.outcomes", "result", result, "via", via.name()).increment();
+    }
+
+    /** Reasons of a refusal: codes this version does not know (kept), and details that could not be read (left out). */
+    public void unclearReasons(int unknownCodes, int droppedDetails) {
+        registry.counter("cart.checkout.unknown.reasons", "what", "CODE").increment(unknownCodes);
+        registry.counter("cart.checkout.unknown.reasons", "what", "DETAIL").increment(droppedDetails);
+    }
+
+    public void deadLetter(String topic) {
+        registry.counter("cart.dead.letters", "topic", topic).increment();
     }
 
     public void factsUnknown(String source, Unknown reason) {

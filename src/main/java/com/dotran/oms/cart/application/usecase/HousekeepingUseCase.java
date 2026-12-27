@@ -11,7 +11,9 @@ public interface HousekeepingUseCase {
         /** Carts closed 30 days ago, with their lines. */
         DELETE_CLOSED_CARTS,
         /** The keys of adds, 24 hours old. */
-        DELETE_ADD_KEYS
+        DELETE_ADD_KEYS,
+        /** Checkouts decided 30 days ago whose cart lives on: a refused one goes on being used (BR-CRT-04). */
+        DELETE_DECIDED_CHECKOUTS
     }
 
     /**

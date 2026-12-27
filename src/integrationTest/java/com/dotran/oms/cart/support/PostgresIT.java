@@ -1,5 +1,8 @@
 package com.dotran.oms.cart.support;
 
+import com.dotran.oms.cart.domain.model.CheckoutKey;
+import com.dotran.oms.core.domain.id.CartId;
+import com.dotran.oms.core.domain.id.CustomerId;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -26,7 +29,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "management.server.port=0",
         // The tests call the jobs themselves.
-        "app.housekeeping.enabled=false", "app.housekeeping.gauge-interval=PT1H"
+        "app.housekeeping.enabled=false", "app.housekeeping.gauge-interval=PT1H",
+        // On only in KafkaIT.
+        "app.checkout.replies.enabled=false"
 })
 public abstract class PostgresIT {
 
@@ -104,6 +109,16 @@ public abstract class PostgresIT {
     protected void startOrdering(CartClient customer) {
         assertThat(jdbc.update("UPDATE carts SET status = 'CHECKING_OUT' WHERE customer_id = ? AND status = 'ACTIVE'", customer.id))
                 .isEqualTo(1);
+    }
+
+    /** The cart is being ordered, with everything stored that belongs to it; {@code content} stands for the command. */
+    protected CheckoutKey startCheckout(CartClient customer) {
+        startOrdering(customer);
+        jdbc.update("INSERT INTO cart_checkouts (cart_id, cart_version, customer_id, status, content, requested_at, attempts, next_action_at) "
+                + "SELECT id, version, customer_id, 'PLACING', '{\"delivery\":{\"phone\":\"ZQPHONE\"},\"stores\":[]}', now(), 1, "
+                + "now() + interval '1 minute' FROM carts WHERE customer_id = ? AND status = 'CHECKING_OUT'", customer.id);
+        return jdbc.queryForObject("SELECT id, version FROM carts WHERE customer_id = ? AND status = 'CHECKING_OUT'", (row, n) ->
+                new CheckoutKey(CustomerId.of(customer.id), CartId.of(row.getObject("id", UUID.class)), row.getLong("version")), customer.id);
     }
 
     protected static int update(Connection other, String sql, Object... args) throws SQLException {

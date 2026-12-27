@@ -5,8 +5,8 @@ The shopping cart of a signed-in customer of the OMS marketplace: one cart per c
 
 ```bash
 ./gradlew test                                      # unit and config tests
-./gradlew integrationTest                           # real servers and Postgres (Docker)
-SPRING_PROFILES_ACTIVE=localdev ./gradlew bootRun   # against the local Postgres and Keycloak (development repo)
+./gradlew integrationTest                           # real servers, Postgres and Kafka (Docker)
+SPRING_PROFILES_ACTIVE=localdev ./gradlew bootRun   # against the local Postgres, Kafka and Keycloak (development repo)
 (cd ../development/docker && ./apps.sh up cart-service)   # as a container (development repo, docs/local-apps.md)
 ```
 
