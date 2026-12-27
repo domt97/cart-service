@@ -6,9 +6,8 @@ and races are `architecture/flows/cart.md`; its contract is `architecture/integr
 review a change gets: workspace `CLAUDE.md` → *Review policy*. Branches, CI and oms-core releases: workspace
 `architecture/delivery.md`.
 
-**State:** ADR 0011, part A, is complete here: the cart, its page and the housekeeping. Of the real checkout (part B) the tables (V2), the
-locked cart, the note, the prices digest, the answers of order-service (they end a checkout) and the job that follows up a checkout without one are built. Nothing
-starts a checkout yet: no code sets `CHECKING_OUT` or adds a row to `cart_checkouts`.
+**State:** ADR 0011, part A, is complete here: the cart, its page and the housekeeping. So is this service's side of the real checkout (part B): start it, send it,
+end it, and follow up one without an answer. **New checkouts are switched off** (`CHECKOUT_ENABLED`, default `false`) until the go-live gates are met.
 
 ## Owns
 
@@ -39,7 +38,7 @@ lines, 10 stores, whether anything changed); the services only load, call it and
 
 - **Transactions** (`CartTransactions`: READ COMMITTED, 5 s), not `@Transactional`: an add asks stores-service between two of them and
   holds no connection meanwhile (`ConnectionUseIT`).
-- **`CartRepository.lockLive`** is the first step of every write: it locks the live cart, or closes it when it is overdue. A refusal
+- **`CartRepository.lockLive`** is the first step of every write (a checkout reads first, below): it locks the live cart, or closes it when it is overdue. A refusal
   must then be thrown **after** the commit, or the cart is open again (`SetQuantityService`). The lines are read in a second
   statement, after the lock.
 - **While an order is being placed** (`CHECKING_OUT`) the cart is live but cannot change: every method of `Cart` refuses first with `CHECKOUT_IN_PROGRESS`, also
@@ -71,7 +70,7 @@ lines, 10 stores, whether anything changed); the services only load, call it and
 - `PRICE_INVALID` blocks: stores-service answered, but `ItemSnapshot` refuses the price, currency or a text, so waiting does not help. `PRICE_UNKNOWN` only
   means that it did not answer, or left out the item or a field it always has.
 - **`pricesDigest`** (`PricesDigest`, BR-CRT-08): one hash of cart, version and each line's quantity, current price and currency; null for an empty cart, or when a line's price is
-  not the one of now (`CartPage.Line.current`, never the flags: a missing stock record says nothing about the price). The checkout will compare it.
+  not the one of now (`CartPage.Line.current`, never the flags: a missing stock record says nothing about the price). The checkout compares it.
 - Money (BR-ORD-04): each line is rounded HALF_UP to the currency's minor units, then added. `availableQuantity` is told only up to 5 (BR-CAT-04).
 - `closedCart`: only without a live cart, for the newest closed one, if the 7 days closed it (not an order), it had items and that was less than 30 days ago.
 
@@ -83,6 +82,23 @@ deletes carts closed 30 days ago, ordered ones too, with their lines and checkou
 - Rows are picked with `FOR UPDATE SKIP LOCKED`: instances share them and nobody waits. No lock is needed around the job.
 - Nothing depends on the job being on time: every call treats an overdue cart as closed. `OldestOverdueGauge` shows when it falls behind, also with the
   job switched off.
+
+## Starting a checkout
+`POST /v1/cart/me/checkout` (`StartCheckoutService`): the cart is locked and one `PlaceCheckout` sent. `GET` on the same path (`GetCheckoutService`) tells the customer's newest checkout, for 30 days
+after its end. The order of the refusals is the contract's; `StartCheckoutServiceTest` has one test per neighbouring pair.
+
+- **Two transactions**, and between them both services without a connection (2 s, as the page). The second one locks the cart and checks again what may have changed.
+- **The first one reads the cart, then the stored checkout, then decides**, without a lock. Never the other way round: each statement sees its own moment, so a first press that commits in
+  between would make the second one hear `CART_CHANGED` although its order exists (`StartCheckoutRaceIT`). Every other change of the lines locks the cart before it decides.
+- **A repeat** is the same customer, cart and version: it starts nothing and gets the first request's state. While it is open, other delivery data are refused
+  (`CHECKOUT_CONTENT_CHANGED`); they are compared in the database, so a stored address never comes back into this service. Quotes and digest are not compared.
+- **`CheckoutRepository.start`** writes everything in one transaction: the cart → `CHECKING_OUT`, the row with `content`, and the first send. That is the SQL of the re-send limited to this key, so
+  every send says the same.
+- **`Delivery`** has exactly the limits of order-service (BR-ORD-15): what that one refuses is stored there for good. A limit that changes there changes here. A blank optional field counts as absent.
+- **The switch** (`CheckoutConfig`): off means 503 `CHECKOUT_NOT_OPEN` for a new checkout; a repeat and GET are still answered, and the answers and the job go on. The service **does not start** when
+  the checkout is on and `CHECKOUT_REPLIES_ENABLED` or `CHECKOUT_JOB_ENABLED` is off: a cart could stay locked for ever. Before it is switched on, order-service must handle `PlaceCheckout`
+  (ADR 0011, *Switches*); this service cannot see that.
+- Refusals that may follow the closing of an overdue cart are thrown after the commit.
 
 ## The end of a checkout
 order-service answers every checkout with one final outcome (ADR 0007). `ApplyCheckoutOutcomeUseCase` applies it in one transaction:
@@ -97,7 +113,7 @@ order-service answers every checkout with one final outcome (ADR 0007). `ApplyCh
 - `CONTENT_MISMATCH`, or a refusal without `checkoutId`, is no outcome and never applied.
 - `KafkaErrorHandlingConfig`: what can never work → DLT at once; the database server is the problem (no connection, no room, memory or I/O) → again without limit; anything else 6 times in 35 s, then the DLT. Its log lines never hold a
   message of another class than `InvalidCheckoutOutcomeException`, which names a field. Keep `setLogLevel(DEBUG)`: else Spring Kafka logs every failure with all messages.
-- `CHECKOUT_REPLIES_ENABLED=false` is for a local run without Kafka; it is not the switch of the checkout. With a broker that is down the service starts, up to 20 s
+- `CHECKOUT_REPLIES_ENABLED=false` is for a local run without Kafka; it is not the switch of the checkout, which must be off then. With a broker that is down the service starts, up to 20 s
   later; with a broker **name that cannot be resolved** (a stopped container) it does not start.
 - The two dead-letter topics are created at the start only. After a start without Kafka restart the service once Kafka is back: where the broker does not create topics by itself, a
   record that can never work would else be tried for ever and hold up its partition.
@@ -116,9 +132,9 @@ order-service answers every checkout with one final outcome (ADR 0007). `ApplyCh
 - At shutdown the running question is the last one and its answer still counts: `await-termination-period` (22 s) is longer than one can take (21 s). Change them together.
 
 ## Calls to other services
-`POST /internal/v1/store/cart-items` of stores-service (an add and the page) and `POST /internal/v1/inventory/availability` of inventory-service (the page),
+`POST /internal/v1/store/cart-items` of stores-service (an add, the page and the checkout) and `POST /internal/v1/inventory/availability` of inventory-service (the page and the checkout),
 by `ServicesFacts` through `InternalCalls` (`infrastructure/client`); `by-key/expire` of order-service by `OrderCheckouts`, only for the job above, through the same `InternalCalls`:
-- **One time limit for the token and the calls together**: an add 1.5 s, the page 2 s with at most 1.5 s per call. Measured to the last byte of the
+- **One time limit for the token and the calls together**: an add 1.5 s, the page and the checkout 2 s with at most 1.5 s per call. Measured to the last byte of the
   body. No retry: the contract says so, and the customer is waiting. On a timeout cancel the future that `sendAsync` returned, never one derived from it.
 - The page sends both calls before it waits for the first. Close every `Call`: that ends one nobody waits for.
 - At most 16 calls at once **per service**, without waiting. A place is given back when its own call ends, not when the page is done, so a service that
@@ -130,8 +146,7 @@ by `ServicesFacts` through `InternalCalls` (`infrastructure/client`); `by-key/ex
   starts the 5 s pause.
 - Logs: the reason and the status only.
 
-Port **8108**; actuator on the management port **9108**. It reads two Kafka topics and sends `PlaceCheckout` (above); no `/internal` endpoint of its own. The rest of
-the real checkout comes with ADR 0011, part B.
+Port **8108**; actuator on the management port **9108**. It reads two Kafka topics and sends `PlaceCheckout` (above); no `/internal` endpoint of its own.
 
 ## Security
 - oms-core's `OmsSecurity` (`infrastructure/security/SecurityConfig`, `oms.security` in `application.yaml`): `/v1` and
@@ -142,7 +157,7 @@ the real checkout comes with ADR 0011, part B.
   `ManagementPortRequestMatcher` compares the request's **socket** port, never a header. Exposing another endpoint needs
   both `application.yaml` and `SecurityConfig`.
 - `RequestGuardFilter` runs before security on `/v1/**`: `Cache-Control: no-store` on every answer; a POST or PUT that is not
-  JSON → 415; a body over 4 KB → 413, also a chunked one. A DELETE needs no content type. It matches the decoded path. Spring's
+  JSON → 415; a body over 4 KB (16 KB for exactly `/v1/cart/me/checkout`, which has an address) → 413, also a chunked one. A DELETE needs no content type. It matches the decoded path. Spring's
   `FormContentFilter` is off: it would read a form body of any size before the token is checked.
 
 ## Logs
@@ -171,12 +186,12 @@ counts a full disk, no memory and I/O errors too.
 
 ```
 CartServiceApplication        scans com.dotran.oms, minus oms-core's cloud package and its GlobalExceptionHandler
-domain/model                  CheckoutKey, CheckoutOutcome with PlacedOrder and RejectionReason; Cart, CartStatus, CartLine, Item, ItemSnapshot, Quantity, SkuCode, Note, NoteChange, PricesDigest, Texts, CartChange; CartPage from CartFacts, with StoreFlag, LineFlag, CurrencyRules (no Spring)
+domain/model                  Delivery, CheckoutKey, CheckoutOutcome with PlacedOrder and RejectionReason; Cart, CartStatus, CartLine, Item, ItemSnapshot, Quantity, SkuCode, Note, NoteChange, PricesDigest, Texts, CartChange; CartPage from CartFacts, with StoreFlag, LineFlag, CurrencyRules (no Spring)
 domain/exception              CartRefusedException + Refusal, InvalidFieldException
-application/usecase, service  one use case per call; CartTransactions, ExpectedUser
+application/usecase, service  one use case per call; CartTransactions, ExpectedUser, CheckoutSwitch
 application/event             PlaceCheckout (the name of the command; the workspace's facts are read from it)
 application/repository        CartRepository, AddKeyRepository, CheckoutRepository, HousekeepingRepository
-application/client            StoreFactsClient (an add), CartFactsClient (the page), OrderCheckoutsClient (the job)
+application/client            StoreFactsClient (an add), CartFactsClient (the page, the checkout), OrderCheckoutsClient (the job)
 infrastructure/persistence    the adapters (JdbcTemplate), DatabaseFailures
 infrastructure/client         ClientsConfig, ServicesFacts, OrderCheckouts, InternalCalls, the three services' messages
 infrastructure/checkout       CheckoutOutcomeReader (JSON → domain), CheckoutOutcomes (applies, counts, logs)
@@ -186,7 +201,7 @@ infrastructure/metrics        CartMetrics
 infrastructure/scheduling     HousekeepingJob, CheckoutJob, OldestOverdueGauge, OldestCheckoutGauge; a thread for each job and one for the gauges
 infrastructure/logging        Redacted
 infrastructure/security       SecurityConfig, CurrentCustomer and its resolver, CustomerIds, ManagementPortRequestMatcher, denial metrics
-infrastructure/config         JacksonConfig (a number or boolean is never taken as text), JsonOnlyConfig, MessagingConfig (decoder, dead-letter topics), KafkaErrorHandlingConfig
+infrastructure/config         JacksonConfig (a number or boolean is never taken as text), JsonOnlyConfig, CheckoutConfig (the switch), MessagingConfig (decoder, dead-letter topics), KafkaErrorHandlingConfig
 infrastructure/web            RequestGuardFilter, AccessLogFilter
 ```
 
@@ -206,6 +221,7 @@ Besides Spring Boot's own; never an id in a tag:
 | `cart.job.failures{step}` | failed steps of the housekeeping, and SEND_AGAIN and ASK of the checkout job; not a question without an answer (`cart.facts.unknown`) |
 | `cart.overdue.oldest.seconds` | gauge, read once a minute: how long the oldest overdue cart waits for the job; NaN when unknown |
 | `cart.checkout.oldest.seconds` | gauge, read once a minute, also with the job off: age of the oldest open checkout, 0 without one; a locked cart without an open checkout counts from its last activity |
+| `cart.checkout.requests{result}` | answers to POST checkout: STARTED, REPEATED, or the code of the refusal; not a 400, and not the ones a busy database ended (`cart.busy`) |
 | `cart.checkout.outcomes{result,via}` | outcomes read: PLACED, REJECTED, DUPLICATE, CONTRADICTION, UNKNOWN, CONTENT_MISMATCH; via REPLY (a message) or ASKED (the job) |
 | `cart.checkout.unknown.reasons{what}` | in applied refusals: CODE (unknown, kept), DETAIL (not readable, left out) |
 | `cart.dead.letters{topic}` | records sent to `<topic>.DLT` |
@@ -216,18 +232,19 @@ Besides Spring Boot's own; never an id in a tag:
 
 Alerts to define with the alert backend (open question 70 in oms-workspace): `security.jwks.fetch.failures` > 0 for 2 min; any
 KEYS_UNAVAILABLE; a spike of INVALID_TOKEN; any REFUSED of `cart.facts.unknown` or `cart.service.token.failures` (a wrong setting, needs
-a person); the other `cart.facts.unknown`, `cart.add{STORE_UNAVAILABLE}` and `cart.busy` rising; `cart.overdue.oldest.seconds` > 1 hour, or NaN for 10 min; `cart.job.failures` rising; `cart.checkout.oldest.seconds` > 15 min, or NaN for 10 min; any CONTRADICTION or CONTENT_MISMATCH of `cart.checkout.outcomes`; any `cart.dead.letters` (the cart stays locked until the job asks); 5xx answers rising; `hikaricp.connections.pending` > 0 for 1 min.
+a person); the other `cart.facts.unknown`, `cart.add{STORE_UNAVAILABLE}`, `cart.checkout.requests{PRICE_UNKNOWN}` and `cart.busy` rising; `cart.overdue.oldest.seconds` > 1 hour, or NaN for 10 min; `cart.job.failures` rising; `cart.checkout.oldest.seconds` > 15 min, or NaN for 10 min; any CONTRADICTION or CONTENT_MISMATCH of `cart.checkout.outcomes`; any `cart.dead.letters` (the cart stays locked until the job asks); 5xx answers rising; `hikaricp.connections.pending` > 0 for 1 min.
 
 ## Tests
 - `./gradlew test`: no Docker. `ApplicationConfigTest` pins the committed settings, `SecuritySliceTest` the chains and
   `ErrorAnswersSliceTest` the shared error answers, because the integration job is not a required check. `CartTest`, `CartPageTest` and `PricesDigestTest` the rules, `InternalCallsTest` the calls against a real HTTP server, `CheckoutReplyConsumersTest` the replies against copies of the contracts (`src/test/resources/contracts`),
-  `CartControllerSliceTest` the contract's answers and their order.
+  `CartControllerSliceTest` and `CheckoutControllerSliceTest` the contract's answers and their order, `DeliveryTest` order-service's limits, `CheckoutConfigTest` the switch.
 - `./gradlew integrationTest` (Docker): `support/PostgresIT` starts the whole application on random ports with one Postgres 16
   container, `TokenIssuer`, which signs real tokens as Keycloak would, and `OtherServices`, a stand-in for the three services. The jobs are off there; `HousekeepingIT` calls the steps, and checks the indexes with Postgres's own counters. `CartLinesIT` (the
   contract end to end, two customers, the 7 days), `CartPageIT`, `CartRaceIT` (the races of `flows/cart.md`, the other side held open),
   `ConnectionUseIT`, `LogSecrecyIT` (root at TRACE). `CartTablesIT` (V1 and V2, the constraints by name), `CheckoutMigrationIT` (V2 on existing carts, with V1's statements), `OneOpenCartIT`,
   `CheckoutOutcomeIT` (each outcome with its races), `CheckoutFollowUpIT` (the times, the command against its contract, each answer of order-service). `support/KafkaIT` adds a real Kafka (`apache/kafka-native`) and switches the listeners on, which are off elsewhere: `CheckoutRepliesIT`,
-  `ReplyLogSecrecyIT`; `WithoutKafkaIT` starts without a broker.
+  `ReplyLogSecrecyIT`; `WithoutKafkaIT` starts without a broker. `support/CheckoutIT` also switches new checkouts on, which needs the job on (its first run comes after an hour): `StartCheckoutIT`,
+  `StartCheckoutRaceIT` (the other press held open, also between the two reads), `CheckoutLogSecrecyIT`; `CheckoutOffIT` has the committed default.
   `ClosedServiceIT` (what each port answers without and with a real token, the guard on real requests), `BrokenConnectionIT`. Random ports are a
   stated exception to sa-testing-strategy rule 8: MockMvc cannot show two ports.
 

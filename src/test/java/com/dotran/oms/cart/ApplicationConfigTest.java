@@ -115,6 +115,7 @@ class ApplicationConfigTest {
         assertProperties(Map.of("app.checkout.job.enabled", "true", "app.clients.order.base-url", "http://localhost:8068"),
                 "spring.profiles.active=localdev");
         assertProperties(Map.of("app.checkout.job.enabled", "false"), "CHECKOUT_JOB_ENABLED=false");
+        assertProperties(Map.of("app.checkout.enabled", "false"));
         assertProperties(Map.of("app.housekeeping.enabled", "false"), "HOUSEKEEPING_ENABLED=false");
     }
 

@@ -101,12 +101,12 @@ public class CartRestMapper {
                 : new ChangedLineResponse.Line(line.id(), line.quantity().value(), line.quantity().isMaximum());
     }
 
-    private static CustomerId expectedUser(String header) {
+    static CustomerId expectedUser(String header) {
         return CustomerIds.parse(header).orElseThrow(
                 () -> new InvalidFieldException("The header X-Expected-User must be the id of the user the page shows"));
     }
 
-    private static UUID uuid(String field, String text) {
+    static UUID uuid(String field, String text) {
         if (!LogSanitizer.isUuid(text)) {
             throw new InvalidFieldException(field + " must be a UUID");
         }
@@ -129,23 +129,23 @@ public class CartRestMapper {
         return NoteChange.to(new Note(node.textValue())); // null for anything that is not a text
     }
 
-    private static Long version(JsonNode node) {
+    static Long version(JsonNode node) {
         if (node == null || !node.isIntegralNumber() || !node.canConvertToLong() || node.longValue() < 0) {
             throw new InvalidFieldException("version must be the version of the cart the page shows");
         }
         return node.longValue();
     }
 
-    private static <T> T check(List<String> errors, Supplier<T> value) {
+    static <T> T check(List<String> errors, Supplier<T> value) {
         try {
             return value.get();
         } catch (InvalidFieldException e) {
-            errors.add(e.getMessage());
+            errors.addAll(e.getRules());
             return null;
         }
     }
 
-    private static void refuseIfAny(List<String> errors) {
+    static void refuseIfAny(List<String> errors) {
         if (!errors.isEmpty()) {
             throw new InvalidRequestException(errors);
         }

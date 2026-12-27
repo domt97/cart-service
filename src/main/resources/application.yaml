@@ -122,6 +122,9 @@ app:
       # After a failed fetch no request asks again for this long: a customer waits for each try.
       retry-pause: PT5S
   checkout:
+    # New checkouts (POST /v1/cart/me/checkout; off: 503 CHECKOUT_NOT_OPEN). On only once order-service handles PlaceCheckout (ADR 0011). The
+    # service does not start when this is on and one of the two below is off; in an emergency switch this one off first.
+    enabled: ${CHECKOUT_ENABLED:false}
     replies:
       # The listeners of CheckoutPlaced and CheckoutRejected, and their two dead-letter topics. On whether or not customers can order:
       # a checkout that was started must end. false only for a local run without Kafka.

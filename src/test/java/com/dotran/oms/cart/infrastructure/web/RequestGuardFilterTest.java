@@ -16,6 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RequestGuardFilterTest {
 
     private static final String PATH = "/v1/cart/me/lines";
+    private static final String CHECKOUT = "/v1/cart/me/checkout";
 
     private final RequestGuardFilter filter = new RequestGuardFilter();
     private final MockHttpServletResponse response = new MockHttpServletResponse();
@@ -31,8 +32,12 @@ class RequestGuardFilterTest {
 
     /** As Tomcat gives a chunked body: no length. */
     private static MockHttpServletRequest chunked(int bytes) {
+        return chunked(PATH, bytes);
+    }
+
+    private static MockHttpServletRequest chunked(String path, int bytes) {
         byte[] body = new byte[bytes];
-        MockHttpServletRequest request = new MockHttpServletRequest("PUT", PATH) {
+        MockHttpServletRequest request = new MockHttpServletRequest("PUT", path) {
             @Override
             public long getContentLengthLong() {
                 return -1;
@@ -43,7 +48,7 @@ class RequestGuardFilterTest {
                 return -1;
             }
         };
-        request.setServletPath(PATH);
+        request.setServletPath(path);
         request.setContentType("application/json");
         request.setContent(body);
         return request;
@@ -98,6 +103,25 @@ class RequestGuardFilterTest {
         MockFilterChain second = new MockFilterChain();
         filter.doFilter(chunked(4096), new MockHttpServletResponse(), second);
         assertThat(((HttpServletRequest) second.getRequest()).getInputStream().readAllBytes()).hasSize(4096);
+    }
+
+    @Test
+    @DisplayName("the checkout takes 16 KB, also with an encoded path and a chunked body; nothing next to it does")
+    void checkout() throws Exception {
+        MockHttpServletRequest encoded = request("POST", CHECKOUT, "application/json", 16384);
+        encoded.setRequestURI("/v1/cart/me/%63heckout");
+        for (MockHttpServletRequest allowed : new MockHttpServletRequest[]{encoded, chunked(CHECKOUT, 16384)}) {
+            MockFilterChain passed = new MockFilterChain();
+            filter.doFilter(allowed, new MockHttpServletResponse(), passed);
+            assertThat(((HttpServletRequest) passed.getRequest()).getInputStream().readAllBytes()).hasSize(16384);
+        }
+        for (MockHttpServletRequest tooLarge : new MockHttpServletRequest[]{request("POST", CHECKOUT, "application/json", 16385),
+                chunked(CHECKOUT, 16385), request("POST", CHECKOUT + "/x", "application/json", 4097), chunked("/v1/cart/me/checkouts", 4097)}) {
+            MockHttpServletResponse answer = new MockHttpServletResponse();
+            filter.doFilter(tooLarge, answer, chain);
+            assertThat(answer.getStatus()).isEqualTo(413);
+            assertThat(chain.getRequest()).isNull();
+        }
     }
 
     @ParameterizedTest

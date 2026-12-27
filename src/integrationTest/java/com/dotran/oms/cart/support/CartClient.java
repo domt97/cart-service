@@ -64,6 +64,14 @@ public final class CartClient {
                 "{\"cartId\":\"" + cartId + "\",\"version\":" + version + "}")));
     }
 
+    public Answer order(String body) {
+        return send(request("/checkout").header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)));
+    }
+
+    public Answer checkout() {
+        return send(request("/checkout").GET());
+    }
+
     private HttpRequest.Builder request(String path) {
         return HttpRequest.newBuilder(URI.create(url + path)).timeout(Duration.ofSeconds(30))
                 .header("Authorization", "Bearer " + token).header("X-Expected-User", id.toString());

@@ -15,17 +15,12 @@ import com.dotran.oms.cart.domain.model.CartFacts;
 import com.dotran.oms.cart.domain.model.CartLine;
 import com.dotran.oms.cart.domain.model.CartPage;
 import com.dotran.oms.cart.domain.model.PricesDigest;
-import com.dotran.oms.cart.domain.model.SkuCode;
 import com.dotran.oms.core.annotation.UseCase;
 import com.dotran.oms.core.domain.id.CustomerId;
-import com.dotran.oms.core.domain.id.StoreId;
 import lombok.RequiredArgsConstructor;
 
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -51,7 +46,7 @@ public class GetCartService implements GetCartUseCase {
     public CartView get(CustomerId customerId) {
         Stored stored = transactions.write(() -> open(customerId));
         List<CartLine> lines = stored.live().map(Cart::getLines).orElse(List.of());
-        CartFacts facts = lines.isEmpty() ? CartFacts.UNKNOWN : client.cartFactsOf(itemsOf(lines), TIME_FOR_FACTS);
+        CartFacts facts = lines.isEmpty() ? CartFacts.UNKNOWN : client.cartFactsOf(StoreItems.of(lines), TIME_FOR_FACTS);
         CartPage page = CartPage.of(lines, facts);
         return new CartView(stored.live().map(CartSummary::of).orElseGet(() -> CartSummary.none(customerId)),
                 stored.live().map(Cart::getStatus).orElse(null), page,
@@ -75,15 +70,5 @@ public class GetCartService implements GetCartUseCase {
             // The job, another device or a checkout was faster: read what it left.
         }
         throw new CartRefusedException(Refusal.CART_BUSY);
-    }
-
-    private static List<StoreItems> itemsOf(List<CartLine> lines) {
-        Map<StoreId, StoreItems> byStore = new LinkedHashMap<>();
-        for (CartLine line : lines) {
-            List<SkuCode> skus = byStore.computeIfAbsent(line.item().storeId(),
-                    store -> new StoreItems(line.item().merchantId(), store, new ArrayList<>())).skus();
-            skus.add(line.item().sku());
-        }
-        return List.copyOf(byStore.values());
     }
 }
