@@ -85,7 +85,7 @@ deletes carts closed 30 days ago, ordered ones too, with their lines and checkou
 
 ## Starting a checkout
 `POST /v1/cart/me/checkout` (`StartCheckoutService`): the cart is locked and one `PlaceCheckout` sent. `GET` on the same path (`GetCheckoutService`) tells the customer's newest checkout, for 30 days
-after its end. The order of the refusals is the contract's; `StartCheckoutServiceTest` has one test per neighbouring pair.
+after its end. Both answers carry `customerId`; GET also when there is no checkout. The order of the refusals is the contract's; `StartCheckoutServiceTest` has one test per neighbouring pair.
 
 - **Two transactions**, and between them both services without a connection (2 s, as the page). The second one locks the cart and checks again what may have changed.
 - **The first one reads the cart, then the stored checkout, then decides**, without a lock. Never the other way round: each statement sees its own moment, so a first press that commits in

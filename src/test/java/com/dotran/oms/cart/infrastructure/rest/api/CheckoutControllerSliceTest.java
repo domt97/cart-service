@@ -135,7 +135,7 @@ class CheckoutControllerSliceTest {
         when(startCheckout.start(any())).thenReturn(new StartedCheckout(PLACING, repeated));
         double before = counted(repeated ? "REPEATED" : "STARTED");
         mvc.perform(send(good())).andExpect(status().isAccepted()).andExpect(header().string("Cache-Control", "no-store"))
-                .andExpect(content().json("{\"cartId\":\"" + CART.getValue() + "\",\"version\":7,\"status\":\"PLACING\",\"orders\":[],\"reasons\":[],"
+                .andExpect(content().json("{\"customerId\":\"" + LAN_ID + "\",\"cartId\":\"" + CART.getValue() + "\",\"version\":7,\"status\":\"PLACING\",\"orders\":[],\"reasons\":[],"
                         + "\"repeated\":" + repeated + "}", true));
         verify(startCheckout).start(new StartCheckoutCmd(new CheckoutKey(LAN, CART, 7), LAN, "digest",
                 new Delivery(new Delivery.Address("1 Lê Lợi", null, null, null, "Huế", "VN", null), "Lan", "+84 912"), Map.of(STORE, QUOTE)));
@@ -164,14 +164,14 @@ class CheckoutControllerSliceTest {
                 new CheckoutOutcome.Placed(checkout, List.of(order)))));
         mvc.perform(get(CheckoutController.PATH).with(token(LAN_ID))).andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"))
-                .andExpect(content().json(("{'cartId':'" + CART.getValue() + "','version':7,'status':'PLACED','reasons':[],'orders':[{'orderId':'"
+                .andExpect(content().json(("{'customerId':'" + LAN_ID + "','cartId':'" + CART.getValue() + "','version':7,'status':'PLACED','reasons':[],'orders':[{'orderId':'"
                         + order.orderId().getValue() + "','merchantId':'" + order.merchantId().getValue() + "','storeId':'" + STORE.getValue()
                         + "','orderNumber':'HN_Q1-261227-1'}]}").replace('\'', '"'), true));
 
         when(getCheckout.newest(LAN)).thenReturn(Optional.of(new CheckoutState(CART, 7, Status.REJECTED, new CheckoutOutcome.Rejected(checkout,
                 List.of(new RejectionReason(STORE, null, "DELIVERY_FEE_CHANGED", new RejectionReason.DeliveryFee(new BigDecimal("25000.00"), "VND")),
                         new RejectionReason(STORE, new SkuCode("TEA"), "INSUFFICIENT_STOCK", null), new RejectionReason(null, null, "STALE", null))))));
-        String body = mvc.perform(get(CheckoutController.PATH).with(token(LAN_ID))).andExpect(content().json(("{'cartId':'" + CART.getValue()
+        String body = mvc.perform(get(CheckoutController.PATH).with(token(LAN_ID))).andExpect(content().json(("{'customerId':'" + LAN_ID + "','cartId':'" + CART.getValue()
                 + "','version':7,'status':'REJECTED','orders':[],'reasons':[{'storeId':'" + STORE.getValue()
                 + "','code':'DELIVERY_FEE_CHANGED','deliveryFee':{'amount':25000,'currency':'VND'}},{'storeId':'" + STORE.getValue()
                 + "','sku':'TEA','code':'INSUFFICIENT_STOCK'},{'code':'STALE'}]}").replace('\'', '"'), true))
@@ -180,11 +180,11 @@ class CheckoutControllerSliceTest {
     }
 
     @Test
-    @DisplayName("GET without a checkout: nulls and empty lists")
+    @DisplayName("GET without a checkout: whose answer it is, nulls and empty lists")
     void none() throws Exception {
         when(getCheckout.newest(LAN)).thenReturn(Optional.empty());
         mvc.perform(get(CheckoutController.PATH).with(token(LAN_ID))).andExpect(status().isOk()).andExpect(content().json(
-                "{\"cartId\":null,\"version\":null,\"status\":null,\"orders\":[],\"reasons\":[]}", true));
+                "{\"customerId\":\"" + LAN_ID + "\",\"cartId\":null,\"version\":null,\"status\":null,\"orders\":[],\"reasons\":[]}", true));
     }
 
     @Test

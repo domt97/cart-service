@@ -93,8 +93,8 @@ class StartCheckoutIT extends CheckoutIT {
 
         Answer answer = lan.order(orderOf(page).toString());
         assertThat(answer.status()).as(answer.body()).isEqualTo(202);
-        assertThat(json(answer.body())).isEqualTo(json("{\"cartId\":\"" + cartId(page) + "\",\"version\":4,\"status\":\"PLACING\",\"orders\":[],"
-                + "\"reasons\":[],\"repeated\":false}"));
+        assertThat(json(answer.body())).isEqualTo(json("{\"customerId\":\"" + lan.id + "\",\"cartId\":\"" + cartId(page)
+                + "\",\"version\":4,\"status\":\"PLACING\",\"orders\":[],\"reasons\":[],\"repeated\":false}"));
         assertThat(connections).as("no connection is held while the services are asked").hasValue(0);
         assertThat(lan.page().<String>get("status")).isEqualTo("CHECKING_OUT");
         assertThat(lan.set(line, 4).code()).isEqualTo("CHECKOUT_IN_PROGRESS");
@@ -179,7 +179,8 @@ class StartCheckoutIT extends CheckoutIT {
         publish("CheckoutRejected", cart, reply);
         await("the refusal", SOON, () -> cartStatus(lan).equals("ACTIVE2"));
 
-        String state = "{\"cartId\":\"" + cart + "\",\"version\":1,\"status\":\"REJECTED\",\"orders\":[],\"reasons\":[{\"storeId\":\"" + tea.storeId()
+        String state = "{\"customerId\":\"" + lan.id + "\",\"cartId\":\"" + cart + "\",\"version\":1,\"status\":\"REJECTED\",\"orders\":[],"
+                + "\"reasons\":[{\"storeId\":\"" + tea.storeId()
                 + "\",\"code\":\"DELIVERY_FEE_CHANGED\",\"deliveryFee\":{\"amount\":25000,\"currency\":\"VND\"}}]";
         ((ObjectNode) body.get("delivery")).put("phone", "9");
         assertThat(lan.order(body.toString()).body()).isEqualToIgnoringWhitespace(state + ",\"repeated\":true}");
@@ -246,6 +247,7 @@ class StartCheckoutIT extends CheckoutIT {
         lan.order(body.toString());
         assertThat(minh.order(body.toString()).code()).isEqualTo("CART_CHANGED");
         assertThat(json(minh.checkout().body()).get("status").isNull()).isTrue();
+        assertThat(minh.checkout().<String>get("customerId")).as("whose answer this is").isEqualTo(minh.id.toString());
         assertThat(count("sent")).isEqualTo(1);
     }
 
@@ -278,7 +280,8 @@ class StartCheckoutIT extends CheckoutIT {
     @ValueSource(ints = {29, 31})
     @DisplayName("GET tells of a decided checkout for 30 days, and of an open one whatever its age")
     void kept(int days) {
-        assertThat(json(lan.checkout().body())).isEqualTo(json("{\"cartId\":null,\"version\":null,\"status\":null,\"orders\":[],\"reasons\":[]}"));
+        assertThat(json(lan.checkout().body())).isEqualTo(json("{\"customerId\":\"" + lan.id
+                + "\",\"cartId\":null,\"version\":null,\"status\":null,\"orders\":[],\"reasons\":[]}"));
         lan.order(orderOf(lan.page()).toString());
         jdbc.update("UPDATE cart_checkouts SET requested_at = now() - interval '40 days'");
         assertThat(lan.checkout().<String>get("status")).isEqualTo("PLACING");
