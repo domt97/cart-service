@@ -53,7 +53,7 @@ public class CheckoutController {
         try {
             StartedCheckout started = startCheckout.start(CheckoutRestMapper.toCommand(customerId, expectedUser, request));
             metrics.checkoutAnswered(started.repeated());
-            return CheckoutRestMapper.toResponse(started);
+            return CheckoutRestMapper.toResponse(customerId, started);
         } catch (CartRefusedException e) {
             metrics.checkoutRefused(e.getRefusal());
             throw e;
@@ -61,9 +61,9 @@ public class CheckoutController {
     }
 
     @GetMapping
-    @Operation(summary = "My newest checkout", description = "status PLACING: read again until it is PLACED or REJECTED; null without a "
+    @Operation(summary = "My newest checkout", description = "status PLACING: read again until it is PLACED or REJECTED; status is null without a "
             + "checkout, or 30 days after its end. A reason never seen before: show a general text")
     public CheckoutResponse newest(@CurrentCustomer CustomerId customerId) {
-        return CheckoutRestMapper.toResponse(getCheckout.newest(customerId).orElse(null));
+        return CheckoutRestMapper.toResponse(customerId, getCheckout.newest(customerId).orElse(null));
     }
 }

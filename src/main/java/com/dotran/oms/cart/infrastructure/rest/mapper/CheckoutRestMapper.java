@@ -70,19 +70,20 @@ public class CheckoutRestMapper {
         return quotes;
     }
 
-    public static CheckoutResponse toResponse(StartedCheckout started) {
-        return toResponse(started.state(), started.repeated());
+    public static CheckoutResponse toResponse(CustomerId customerId, StartedCheckout started) {
+        return toResponse(customerId, started.state(), started.repeated());
     }
 
     /** @param state null without a checkout */
-    public static CheckoutResponse toResponse(CheckoutState state) {
-        return state == null ? new CheckoutResponse(null, null, null, List.of(), List.of(), null) : toResponse(state, null);
+    public static CheckoutResponse toResponse(CustomerId customerId, CheckoutState state) {
+        return state == null ? new CheckoutResponse(customerId.getValue(), null, null, null, List.of(), List.of(), null)
+                : toResponse(customerId, state, null);
     }
 
-    private static CheckoutResponse toResponse(CheckoutState state, Boolean repeated) {
+    private static CheckoutResponse toResponse(CustomerId customerId, CheckoutState state, Boolean repeated) {
         List<PlacedOrder> orders = state.outcome() instanceof Placed placed ? placed.orders() : List.of();
         List<RejectionReason> reasons = state.outcome() instanceof Rejected rejected ? rejected.reasons() : List.of();
-        return new CheckoutResponse(state.cartId().getValue(), state.version(), state.status(),
+        return new CheckoutResponse(customerId.getValue(), state.cartId().getValue(), state.version(), state.status(),
                 orders.stream().map(CheckoutRestMapper::order).toList(), reasons.stream().map(CheckoutRestMapper::reason).toList(), repeated);
     }
 
